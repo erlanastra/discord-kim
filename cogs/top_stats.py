@@ -6,8 +6,8 @@
 # in Discord Developer Portal for complete member/role event tracking.
 
 # Commands:
-# !topstat [all|YYYY-MM|YYYY-MM-DD]
-# !toprole @Role [all|YYYY-MM|YYYY-MM-DD]
+# !topstat [jumlah] [all|YYYY-MM|YYYY-MM-DD]
+# !toprole @Role [jumlah] [all|YYYY-MM|YYYY-MM-DD]
 # !cekuser [@Member] [all|YYYY-MM|YYYY-MM-DD]
 # !staffstats @Role [all|YYYY-MM|YYYY-MM-DD]
 
@@ -32,6 +32,7 @@ WIB = timezone(timedelta(hours=7))
 CASIS_ROLE_ID = 1499049884781907998
 
 TOP_LIMIT = 10
+MAX_TOP_LIMIT = 100
 
 SAVE_INTERVAL = 30
 VOICE_CHECKPOINT_INTERVAL = 60
@@ -898,41 +899,83 @@ class TopStats(commands.Cog):
             return member.display_name
         return f"User {user_id}"
 
-    def leaderboard_embed(self, guild, title, totals, metric):
-
-        ranking = self.sorted_ranking(totals)[:TOP_LIMIT]
-
-        embed = discord.Embed(
-            title=title, color=discord.Color.blurple(), timestamp=now_wib()
-        )
+    def leaderboard_embeds(self, guild, title, totals, metric, limit=TOP_LIMIT):
+        """Buat leaderboard bertahap agar description tidak melewati limit Discord."""
+        ranking = self.sorted_ranking(totals)[:limit]
 
         if not ranking:
+            embed = discord.Embed(
+                title=title,
+                description="Belum ada aktivitas yang tercatat pada periode ini.",
+                color=discord.Color.blurple(),
+                timestamp=now_wib(),
+            )
+            embed.set_footer(text=f"Top {limit} • {guild.name}")
+            return [embed]
 
-            embed.description = "Belum ada aktivitas yang tercatat " "pada periode ini."
-
-            return embed
-
-        lines = []
+        pages = []
+        page_lines = []
+        page_number = 1
 
         for index, (uid, value) in enumerate(ranking, start=1):
-
             name = discord.utils.escape_markdown(self.get_member_name(guild, uid))
+            shown = f"{value:,} pesan" if metric == "chat" else format_duration(value)
+            line = f"**{index}.** {name} — `{shown}`"
 
-            if metric == "chat":
+            # Batas aman description Discord adalah 4096 karakter.
+            if page_lines and len("\n".join(page_lines + [line])) > 3800:
+                embed = discord.Embed(
+                    title=title,
+                    description="\n".join(page_lines),
+                    color=discord.Color.blurple(),
+                    timestamp=now_wib(),
+                )
+                embed.set_footer(text=f"Top {limit} • {guild.name} • Halaman {page_number}")
+                pages.append(embed)
+                page_number += 1
+                page_lines = []
 
-                shown = f"{value:,} pesan"
+            page_lines.append(line)
 
-            else:
+        if page_lines:
+            embed = discord.Embed(
+                title=title,
+                description="\n".join(page_lines),
+                color=discord.Color.blurple(),
+                timestamp=now_wib(),
+            )
+            footer = f"Top {limit} • {guild.name}"
+            if page_number > 1:
+                footer += f" • Halaman {page_number}"
+            embed.set_footer(text=footer)
+            pages.append(embed)
 
-                shown = format_duration(value)
+        return pages
 
-            lines.append(f"**{index}.** {name} — `{shown}`")
+    def parse_top_arguments(self, args):
+        """Mendukung jumlah dan periode dengan tetap menerima format lama."""
+        limit = TOP_LIMIT
+        period = "all"
+        limit_set = False
+        period_set = False
 
-        embed.description = "\n".join(lines)
+        for argument in args:
+            if argument.isdigit() and not limit_set:
+                limit = int(argument)
+                limit_set = True
+                continue
 
-        embed.set_footer(text=f"Top {TOP_LIMIT} • {guild.name}")
+            if not period_set and self.parse_period_or_error(argument):
+                period = argument
+                period_set = True
+                continue
 
-        return embed
+            raise ValueError("Argumen tidak dikenali.")
+
+        if limit < 1 or limit > MAX_TOP_LIMIT:
+            raise ValueError(f"Jumlah Top harus antara 1 sampai {MAX_TOP_LIMIT}.")
+
+        return limit, period
 
     def parse_period_or_error(self, period):
 
@@ -952,30 +995,33 @@ class TopStats(commands.Cog):
 
     @commands.command(name="topstat")
     @commands.guild_only()
-    async def topstat(self, ctx, period="all"):
+    async def topstat(self, ctx, *args):
 
         await self.wait_for_sync()
 
-        if not self.parse_period_or_error(period):
-
+        try:
+            limit, period = self.parse_top_arguments(args)
+        except ValueError as exc:
             return await ctx.send(
-                "Format periode: " "`all`, `YYYY-MM`, atau `YYYY-MM-DD`."
+                f"{exc}\nFormat: `!topstat [jumlah] [all|YYYY-MM|YYYY-MM-DD]` "
+                f"(default {TOP_LIMIT}, maksimal {MAX_TOP_LIMIT})."
             )
 
         chat = self.aggregate_general(ctx.guild, "chat", period)
-
         voice = self.aggregate_general(ctx.guild, "voice_seconds", period)
 
-        await ctx.send(
-            embeds=[
-                self.leaderboard_embed(
-                    ctx.guild, f"Top 10 Chat • {period}", chat, "chat"
-                ),
-                self.leaderboard_embed(
-                    ctx.guild, f"Top 10 Voice • {period}", voice, "voice_seconds"
-                ),
-            ]
+        embeds = (
+            self.leaderboard_embeds(
+                ctx.guild, f"Top {limit} Chat • {period}", chat, "chat", limit
+            )
+            + self.leaderboard_embeds(
+                ctx.guild, f"Top {limit} Voice • {period}", voice, "voice_seconds", limit
+            )
         )
+
+        # Discord membatasi maksimal 10 embed dalam satu pesan.
+        for start in range(0, len(embeds), 10):
+            await ctx.send(embeds=embeds[start:start + 10])
 
     # ========================================================
     # COMMAND: TOPROLE
@@ -983,13 +1029,17 @@ class TopStats(commands.Cog):
 
     @commands.command(name="toprole")
     @commands.guild_only()
-    async def toprole(self, ctx, role: discord.Role, period="all"):
+    async def toprole(self, ctx, role: discord.Role, *args):
 
         await self.wait_for_sync()
 
-        if not self.parse_period_or_error(period):
+        try:
+            limit, period = self.parse_top_arguments(args)
+        except ValueError as exc:
             return await ctx.send(
-                "Format periode: `all`, `YYYY-MM`, atau `YYYY-MM-DD`."
+                f"{exc}\nFormat: `!toprole @Role [jumlah] "
+                f"[all|YYYY-MM|YYYY-MM-DD]` (default {TOP_LIMIT}, "
+                f"maksimal {MAX_TOP_LIMIT})."
             )
 
         try:
@@ -1007,22 +1057,25 @@ class TopStats(commands.Cog):
 
         suffix = " • sejak mendapat role" if role.id == CASIS_ROLE_ID else ""
 
-        await ctx.send(
-            embeds=[
-                self.leaderboard_embed(
-                    ctx.guild,
-                    f"Top 10 Chat • {role.name}" f"{suffix} • {period}",
-                    chat,
-                    "chat",
-                ),
-                self.leaderboard_embed(
-                    ctx.guild,
-                    f"Top 10 Voice • {role.name}" f"{suffix} • {period}",
-                    voice,
-                    "voice_seconds",
-                ),
-            ]
+        embeds = (
+            self.leaderboard_embeds(
+                ctx.guild,
+                f"Top {limit} Chat • {role.name}{suffix} • {period}",
+                chat,
+                "chat",
+                limit,
+            )
+            + self.leaderboard_embeds(
+                ctx.guild,
+                f"Top {limit} Voice • {role.name}{suffix} • {period}",
+                voice,
+                "voice_seconds",
+                limit,
+            )
         )
+
+        for start in range(0, len(embeds), 10):
+            await ctx.send(embeds=embeds[start:start + 10])
 
     # ========================================================
     # COMMAND: CEKUSER
@@ -1312,7 +1365,8 @@ class TopStats(commands.Cog):
         if isinstance(error, commands.MissingRequiredArgument):
             if ctx.command and ctx.command.name in ("toprole", "staffstats"):
                 return await ctx.send(
-                    f"Format: `!{ctx.command.name} @Role [all|YYYY-MM|YYYY-MM-DD]`"
+                    f"Format: `!{ctx.command.name} @Role [jumlah] "
+                    "[all|YYYY-MM|YYYY-MM-DD]`"
                 )
 
             return await ctx.send(
