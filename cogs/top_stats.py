@@ -1,4 +1,3 @@
-
 # cogs/topstats.py
 # NANZ TOP STATISTICS - UPDATED
 # Python 3.8+ | discord.py 2.x
@@ -24,7 +23,6 @@ from typing import Dict, Tuple
 import discord
 from discord.ext import commands, tasks
 
-
 # ============================================================
 # CONFIGURATION
 # ============================================================
@@ -40,24 +38,21 @@ VOICE_CHECKPOINT_INTERVAL = 60
 
 FETCH_CONCURRENCY = 5
 
-PROJECT_ROOT = os.path.dirname(
-    os.path.dirname(os.path.abspath(__file__))
-)
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-DB_FILE = os.path.join(
-    PROJECT_ROOT,
-    "top_stats.json"
-)
+DB_FILE = os.path.join(PROJECT_ROOT, "top_stats.json")
 
 
 # ============================================================
 # TIME HELPERS
 # ============================================================
 
+
 def now_wib():
     return datetime.now(WIB)
 
 
+#
 def iso_now():
     return now_wib().isoformat()
 
@@ -80,11 +75,7 @@ def date_key(dt):
 
 
 def valid_period(period):
-    if not period or period.lower() in (
-        "all",
-        "semua",
-        "total"
-    ):
+    if not period or period.lower() in ("all", "semua", "total"):
         return "all", None
 
     try:
@@ -100,8 +91,7 @@ def valid_period(period):
         pass
 
     raise ValueError(
-        "Format periode salah. Gunakan "
-        "`all`, `YYYY-MM`, atau `YYYY-MM-DD`."
+        "Format periode salah. Gunakan " "`all`, `YYYY-MM`, atau `YYYY-MM-DD`."
     )
 
 
@@ -136,7 +126,7 @@ def make_guild_data():
         "days": {},
         "casis": {},
         "casis_initialized": False,
-        "casis_baseline_at": None
+        "casis_baseline_at": None,
     }
 
 
@@ -144,31 +134,28 @@ def make_guild_data():
 # TOP STATS COG
 # ============================================================
 
+
 class TopStats(commands.Cog):
 
     def __init__(self, bot):
 
         self.bot = bot
 
-        self.data = {
-            "version": 4,
-            "guilds": {}
-        }
+        self.data = {"version": 4, "guilds": {}}
 
         self.dirty = False
 
         self._save_lock = asyncio.Lock()
 
-        self._active_voice: Dict[
-            Tuple[int, int], dict
-        ] = {}
+        self._active_voice: Dict[Tuple[int, int], dict] = {}
 
         # Cache hanya untuk hasil ID pemegang role saat command berlangsung.
         self._role_member_ids = {}
 
         # Penanda sinkronisasi awal.
         self._sync_complete = asyncio.Event()
-
+        self._sync_success = False
+        self._sync_error = None
         self._ready_task = None
 
         self.load_data()
@@ -181,20 +168,13 @@ class TopStats(commands.Cog):
 
         if not os.path.exists(DB_FILE):
 
-            self.data = {
-                "version": 4,
-                "guilds": {}
-            }
+            self.data = {"version": 4, "guilds": {}}
 
             return
 
         try:
 
-            with open(
-                DB_FILE,
-                "r",
-                encoding="utf-8"
-            ) as file:
+            with open(DB_FILE, "r", encoding="utf-8") as file:
 
                 raw = json.load(file)
 
@@ -206,10 +186,7 @@ class TopStats(commands.Cog):
                 f"Detail: {exc}"
             )
 
-        if (
-            isinstance(raw, dict)
-            and isinstance(raw.get("guilds"), dict)
-        ):
+        if isinstance(raw, dict) and isinstance(raw.get("guilds"), dict):
 
             self.data = raw
 
@@ -218,10 +195,7 @@ class TopStats(commands.Cog):
 
         else:
 
-            migrated = {
-                "version": 4,
-                "guilds": {}
-            }
+            migrated = {"version": 4, "guilds": {}}
 
             if isinstance(raw, dict):
 
@@ -238,27 +212,14 @@ class TopStats(commands.Cog):
                             continue
 
                         chat = values.get("chat", {})
-                        voice = values.get(
-                            "voice_seconds",
-                            {}
-                        )
+                        voice = values.get("voice_seconds", {})
 
                         guild_data["days"][day] = {
-                            "chat": (
-                                chat
-                                if isinstance(chat, dict)
-                                else {}
-                            ),
-                            "voice_seconds": (
-                                voice
-                                if isinstance(voice, dict)
-                                else {}
-                            )
+                            "chat": (chat if isinstance(chat, dict) else {}),
+                            "voice_seconds": (voice if isinstance(voice, dict) else {}),
                         }
 
-                    migrated["guilds"][str(guild_id)] = (
-                        guild_data
-                    )
+                    migrated["guilds"][str(guild_id)] = guild_data
 
             self.data = migrated
             self.dirty = True
@@ -307,25 +268,14 @@ class TopStats(commands.Cog):
             os.makedirs(directory, exist_ok=True)
 
             fd, temp_path = tempfile.mkstemp(
-                prefix="top_stats_",
-                suffix=".tmp",
-                dir=directory
+                prefix="top_stats_", suffix=".tmp", dir=directory
             )
 
             try:
 
-                with os.fdopen(
-                    fd,
-                    "w",
-                    encoding="utf-8"
-                ) as file:
+                with os.fdopen(fd, "w", encoding="utf-8") as file:
 
-                    json.dump(
-                        self.data,
-                        file,
-                        ensure_ascii=False,
-                        indent=2
-                    )
+                    json.dump(self.data, file, ensure_ascii=False, indent=2)
 
                     file.flush()
                     os.fsync(file.fileno())
@@ -347,20 +297,23 @@ class TopStats(commands.Cog):
     # ========================================================
     # LOW-MEMORY MEMBER SYNCHRONIZATION
     # ========================================================
-
+    
+    
     async def synchronize_members(self, guild):
         """
-        Sinkronisasi bertahap melalui HTTP async iterator.
-        Tidak memakai guild.chunk(cache=True), tidak membuat list Member,
-        dan tidak menyimpan objek Member di dalam cog.
-        Data Member diproses satu per satu untuk baseline Casis.
+        Sinkronisasi bertahap untuk baseline Casis.
+        Baseline hanya dianggap selesai jika seluruh scan berhasil.
         """
         gd = self.guild_data(guild.id)
-        needs_casis_baseline = not gd.get("casis_initialized", False)
+
+        needs_casis_baseline = not gd.get(
+            "casis_initialized",
+            False
+        )
+
         casis_count = 0
         scanned = 0
 
-        # Jika baseline sudah pernah dibuat, jangan scan seluruh server lagi.
         if not needs_casis_baseline:
             print(
                 f"[TopStats] Baseline Casis sudah ada: {guild.name}; "
@@ -369,41 +322,49 @@ class TopStats(commands.Cog):
             return 0
 
         try:
-            # fetch_members menghasilkan halaman bertahap; setiap objek
-            # diproses lalu dilepas, bukan dikumpulkan dalam dictionary.
             async for member in guild.fetch_members(limit=None):
+
                 if member.bot:
                     continue
 
                 scanned += 1
 
                 if member.get_role(CASIS_ROLE_ID):
-                    self.ensure_casis_user(gd, member.id, iso_now())
+                    self.ensure_casis_user(
+                        gd,
+                        member.id,
+                        iso_now()
+                    )
                     casis_count += 1
 
-                # Beri kesempatan event loop memproses gateway/task lain.
                 if scanned % 250 == 0:
                     await asyncio.sleep(0)
 
-            if needs_casis_baseline:
-                gd["casis_initialized"] = True
-                gd["casis_baseline_at"] = iso_now()
-                self.mark_dirty()
-                print(
-                    f"[TopStats] Baseline Casis: {casis_count} anggota "
-                    f"| scan {scanned} member (tanpa cache Member)"
-                )
+            gd["casis_initialized"] = True
+            gd["casis_baseline_at"] = iso_now()
+
+            self.mark_dirty()
+
+            print(
+                f"[TopStats] Baseline Casis: {casis_count} anggota "
+                f"| scan {scanned} member."
+            )
+
             return scanned
 
         except discord.Forbidden as exc:
             print(
-                f"[TopStats] Fetch member ditolak di {guild.name}: {exc}. "
-                "Pastikan Server Members Intent aktif."
+                f"[TopStats] Fetch member ditolak di "
+                f"{guild.name}: {exc}"
             )
-        except discord.HTTPException as exc:
-            print(f"[TopStats] Fetch member gagal di {guild.name}: {exc}")
+            raise
 
-        return scanned
+        except discord.HTTPException as exc:
+            print(
+                f"[TopStats] Fetch member gagal di "
+                f"{guild.name}: {exc}"
+            )
+            raise
 
     async def fetch_role_member_ids(self, guild, role):
         """
@@ -426,98 +387,206 @@ class TopStats(commands.Cog):
                 "Aktifkan Server Members Intent di Developer Portal dan bot.py."
             )
         except discord.HTTPException as exc:
-            raise RuntimeError(
-                f"Gagal mengambil daftar anggota dari Discord: {exc}"
-            )
+            raise RuntimeError(f"Gagal mengambil daftar anggota dari Discord: {exc}")
 
         return ids
 
+    
     async def fetch_voice_member(self, guild, user_id, semaphore):
+
         member = guild.get_member(user_id)
+
         if member is not None:
             return member
 
         async with semaphore:
+
             try:
                 return await guild.fetch_member(user_id)
-            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+
+            except discord.NotFound:
+                # Anggota mungkin sudah keluar ketika proses fetch.
                 return None
+
+            except discord.Forbidden as exc:
+                raise RuntimeError(
+                    f"Tidak memiliki izin fetch member {user_id}"
+                ) from exc
+
+            except discord.HTTPException as exc:
+                raise RuntimeError(
+                    f"Gagal fetch member {user_id}: {exc}"
+                ) from exc
 
     async def reconcile_voice_sessions(self):
         """
-        Startup sync: baseline Casis via streaming (tanpa cache Member),
-        lalu mengambil hanya member yang sedang berada di voice.
-        Downtime bot tidak dihitung.
+        Startup synchronization dengan retry.
+
+        Sinkronisasi dianggap berhasil hanya jika:
+        1. Baseline anggota berhasil.
+        2. Rekonsiliasi voice berhasil.
+        3. Penyimpanan data berhasil.
         """
+
+        await self.bot.wait_until_ready()
+
         try:
-            await self.bot.wait_until_ready()
+            while not self.bot.is_closed():
 
-            for guild in self.bot.guilds:
+                self._sync_success = False
+                self._sync_error = None
+
                 try:
-                    print(f"[TopStats] Sinkronisasi server: {guild.name}")
-                    gd = self.guild_data(guild.id)
+                    if not self.bot.guilds:
+                        raise RuntimeError(
+                            "Bot belum tergabung dalam guild."
+                        )
 
-                    # Scan anggota hanya untuk baseline awal / ID kompak.
-                    await self.synchronize_members(guild)
+                    for guild in self.bot.guilds:
 
-                    voice_ids = [
-                        int(user_id)
-                        for user_id, state in guild.voice_states.items()
-                        if state.channel is not None
-                    ]
+                        print(
+                            f"[TopStats] Sinkronisasi server: "
+                            f"{guild.name}"
+                        )
 
-                    semaphore = asyncio.Semaphore(FETCH_CONCURRENCY)
-                    results = await asyncio.gather(
-                        *(
-                            self.fetch_voice_member(guild, uid, semaphore)
-                            for uid in voice_ids
-                        ),
-                        return_exceptions=True
-                    )
+                        self.guild_data(guild.id)
 
-                    started = 0
-                    skipped = 0
+                        # Baseline anggota.
+                        await self.synchronize_members(guild)
 
-                    for user_id, member in zip(voice_ids, results):
-                        if isinstance(member, BaseException):
-                            skipped += 1
-                            continue
-                        if member is None or member.bot:
-                            skipped += 1
-                            continue
+                        # Ambil anggota yang sedang berada di voice.
+                        voice_ids = [
+                            int(user_id)
+                            for user_id, state
+                            in guild.voice_states.items()
+                            if state.channel is not None
+                        ]
 
-                        self.start_voice_session(member)
-                        started += 1
+                        semaphore = asyncio.Semaphore(
+                            FETCH_CONCURRENCY
+                        )
+
+                        results = await asyncio.gather(
+                            *(
+                                self.fetch_voice_member(
+                                    guild,
+                                    uid,
+                                    semaphore
+                                )
+                                for uid in voice_ids
+                            ),
+                            return_exceptions=True
+                        )
+
+                        started = 0
+                        skipped = 0
+
+                        for user_id, member in zip(
+                            voice_ids,
+                            results
+                        ):
+
+                            if isinstance(
+                                member,
+                                asyncio.CancelledError
+                            ):
+                                raise member
+
+                            if isinstance(member, BaseException):
+                                raise RuntimeError(
+                                    f"Rekonsiliasi voice gagal "
+                                    f"untuk user {user_id}: {member}"
+                                ) from member
+
+                            # NotFound: pastikan anggota memang sudah tidak berada di voice.
+                            if member is None:
+                                current_state = guild.voice_states.get(user_id)
+
+                                if (
+                                    current_state is not None
+                                    and current_state.channel is not None
+                                ):
+                                    raise RuntimeError(
+                                        f"User {user_id} masih tercatat berada di voice, "
+                                        "tetapi fetch_member mengembalikan NotFound."
+                                    )
+
+                                skipped += 1
+                                continue
+
+                            if member.bot:
+                                skipped += 1
+                                continue
+
+                            # Pastikan anggota masih berada di voice.
+                            current_state = guild.voice_states.get(
+                                user_id
+                            )
+
+                            if (
+                                current_state is None
+                                or current_state.channel is None
+                            ):
+                                skipped += 1
+                                continue
+
+                            self.start_voice_session(member)
+                            started += 1
+
+                        print(
+                            f"[TopStats] Voice sync selesai: "
+                            f"{guild.name} | "
+                            f"Berhasil: {started} | "
+                            f"Dilewati: {skipped}"
+                        )
+
+                    # Simpan semua hasil sebelum menyatakan sukses.
+                    await self.save_data(force=True)
+
+                    if self.dirty:
+                        raise RuntimeError(
+                            "Data masih dirty setelah penyimpanan."
+                        )
+
+                    self._sync_success = True
+                    self._sync_error = None
 
                     print(
-                        f"[TopStats] Voice sync selesai: {guild.name} | "
-                        f"Berhasil: {started} | Dilewati: {skipped}"
+                        "[TopStats] Sinkronisasi awal berhasil."
                     )
+
+                    return
 
                 except asyncio.CancelledError:
                     raise
+
                 except Exception as exc:
-                    print(
-                        f"[TopStats] Sinkronisasi {guild.name} gagal: "
+
+                    self._sync_success = False
+                    self._sync_error = (
                         f"{type(exc).__name__}: {exc}"
                     )
 
-            await self.save_data(force=True)
+                    print(
+                        "[TopStats] Sinkronisasi gagal: "
+                        f"{self._sync_error}"
+                    )
 
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            print(
-                f"[TopStats] Sinkronisasi awal gagal: "
-                f"{type(exc).__name__}: {exc}"
-            )
-            try:
-                await self.save_data(force=True)
-            except Exception as save_exc:
-                print(f"[TopStats] Gagal menyimpan data: {save_exc}")
+                    print(
+                        "[TopStats] Akan mencoba ulang "
+                        "dalam 60 detik."
+                    )
+
+                    self._sync_complete.set()
+
+                    await asyncio.sleep(60)
+
         finally:
             self._sync_complete.set()
-            print("[TopStats] Proses sinkronisasi awal selesai.")
+            print(
+                "[TopStats] Proses sinkronisasi awal dihentikan."
+            )
+
 
     async def wait_for_sync(self):
         if self._sync_complete.is_set():
@@ -537,10 +606,7 @@ class TopStats(commands.Cog):
 
         if day not in gd["days"]:
 
-            gd["days"][day] = {
-                "chat": {},
-                "voice_seconds": {}
-            }
+            gd["days"][day] = {"chat": {}, "voice_seconds": {}}
 
         entry = gd["days"][day]
 
@@ -549,12 +615,7 @@ class TopStats(commands.Cog):
 
         return entry
 
-    def ensure_casis_user(
-        self,
-        gd,
-        user_id,
-        start=None
-    ):
+    def ensure_casis_user(self, gd, user_id, start=None):
 
         key = str(user_id)
 
@@ -563,16 +624,13 @@ class TopStats(commands.Cog):
             gd["casis"][key] = {
                 "started_at": start or iso_now(),
                 "chat": {},
-                "voice_seconds": {}
+                "voice_seconds": {},
             }
 
         else:
 
             gd["casis"][key].setdefault("chat", {})
-            gd["casis"][key].setdefault(
-                "voice_seconds",
-                {}
-            )
+            gd["casis"][key].setdefault("voice_seconds", {})
 
         return gd["casis"][key]
 
@@ -585,32 +643,21 @@ class TopStats(commands.Cog):
         if member.bot:
             return
 
-
         gd = self.guild_data(guild.id)
 
         today = date_key(now_wib())
 
-        entry = self.ensure_day(
-            gd,
-            today
-        )
+        entry = self.ensure_day(gd, today)
 
         uid = str(member.id)
 
-        entry["chat"][uid] = (
-            int(entry["chat"].get(uid, 0)) + 1
-        )
+        entry["chat"][uid] = int(entry["chat"].get(uid, 0)) + 1
 
         if member.get_role(CASIS_ROLE_ID):
 
-            casis = self.ensure_casis_user(
-                gd,
-                member.id
-            )
+            casis = self.ensure_casis_user(gd, member.id)
 
-            casis["chat"][today] = (
-                int(casis["chat"].get(today, 0)) + 1
-            )
+            casis["chat"][today] = int(casis["chat"].get(today, 0)) + 1
 
         self.mark_dirty()
 
@@ -626,19 +673,12 @@ class TopStats(commands.Cog):
         while cursor < end:
 
             next_midnight = datetime.combine(
-                cursor.date() + timedelta(days=1),
-                datetime.min.time(),
-                tzinfo=WIB
+                cursor.date() + timedelta(days=1), datetime.min.time(), tzinfo=WIB
             )
 
-            segment_end = min(
-                end,
-                next_midnight
-            )
+            segment_end = min(end, next_midnight)
 
-            seconds = int(
-                (segment_end - cursor).total_seconds()
-            )
+            seconds = int((segment_end - cursor).total_seconds())
 
             if seconds > 0:
 
@@ -648,42 +688,26 @@ class TopStats(commands.Cog):
 
     def start_voice_session(self, member):
 
-        key = (
-            member.guild.id,
-            member.id
-        )
+        key = (member.guild.id, member.id)
 
         if key in self._active_voice:
             return
 
         self._active_voice[key] = {
             "last_checkpoint": now_wib(),
-            "casis_active": (
-                member.get_role(CASIS_ROLE_ID) is not None
-            )
+            "casis_active": (member.get_role(CASIS_ROLE_ID) is not None),
         }
 
+    def checkpoint_voice_session(self, guild_id, user_id, at=None):
 
-    def checkpoint_voice_session(
-        self,
-        guild_id,
-        user_id,
-        at=None
-    ):
-
-        key = (
-            guild_id,
-            user_id
-        )
+        key = (guild_id, user_id)
 
         session = self._active_voice.get(key)
 
         if not session:
             return
 
-        current = (
-            at or now_wib()
-        ).astimezone(WIB)
+        current = (at or now_wib()).astimezone(WIB)
 
         last = session["last_checkpoint"]
 
@@ -692,35 +716,22 @@ class TopStats(commands.Cog):
 
         gd = self.guild_data(guild_id)
 
-        for day, seconds in self.split_seconds(
-            last,
-            current
-        ):
+        for day, seconds in self.split_seconds(last, current):
 
-            entry = self.ensure_day(
-                gd,
-                day
-            )
+            entry = self.ensure_day(gd, day)
 
             uid = str(user_id)
 
             entry["voice_seconds"][uid] = (
-                int(
-                    entry["voice_seconds"].get(uid, 0)
-                ) + seconds
+                int(entry["voice_seconds"].get(uid, 0)) + seconds
             )
 
             if session.get("casis_active"):
 
-                casis = self.ensure_casis_user(
-                    gd,
-                    user_id
-                )
+                casis = self.ensure_casis_user(gd, user_id)
 
                 casis["voice_seconds"][day] = (
-                    int(
-                        casis["voice_seconds"].get(day, 0)
-                    ) + seconds
+                    int(casis["voice_seconds"].get(day, 0)) + seconds
                 )
 
         session["last_checkpoint"] = current
@@ -731,15 +742,9 @@ class TopStats(commands.Cog):
 
         current = now_wib()
 
-        for guild_id, user_id in list(
-            self._active_voice.keys()
-        ):
+        for guild_id, user_id in list(self._active_voice.keys()):
 
-            self.checkpoint_voice_session(
-                guild_id,
-                user_id,
-                current
-            )
+            self.checkpoint_voice_session(guild_id, user_id, current)
 
         await self.save_data()
 
@@ -747,16 +752,9 @@ class TopStats(commands.Cog):
     # STATISTICS AGGREGATION
     # ========================================================
 
-    def aggregate_general(
-        self,
-        guild,
-        metric,
-        period
-    ):
+    def aggregate_general(self, guild, metric, period):
 
-        period_type, period_key = valid_period(
-            period
-        )
+        period_type, period_key = valid_period(period)
 
         totals = defaultdict(int)
 
@@ -764,17 +762,10 @@ class TopStats(commands.Cog):
 
         for day, values in gd["days"].items():
 
-            if not period_matches(
-                day,
-                period_type,
-                period_key
-            ):
+            if not period_matches(day, period_type, period_key):
                 continue
 
-            for uid, amount in values.get(
-                metric,
-                {}
-            ).items():
+            for uid, amount in values.get(metric, {}).items():
 
                 totals[int(uid)] += int(amount)
 
@@ -783,38 +774,24 @@ class TopStats(commands.Cog):
 
             current = now_wib()
 
-            for (gid, uid), session in (
-                self._active_voice.items()
-            ):
+            for (gid, uid), session in self._active_voice.items():
 
                 if gid != guild.id:
                     continue
 
                 for day, seconds in self.split_seconds(
-                    session["last_checkpoint"],
-                    current
+                    session["last_checkpoint"], current
                 ):
 
-                    if period_matches(
-                        day,
-                        period_type,
-                        period_key
-                    ):
+                    if period_matches(day, period_type, period_key):
 
                         totals[uid] += seconds
 
         return totals
 
-    def aggregate_casis(
-        self,
-        guild,
-        metric,
-        period
-    ):
+    def aggregate_casis(self, guild, metric, period):
 
-        period_type, period_key = valid_period(
-            period
-        )
+        period_type, period_key = valid_period(period)
 
         totals = defaultdict(int)
 
@@ -822,16 +799,9 @@ class TopStats(commands.Cog):
 
         for uid, values in gd["casis"].items():
 
-            for day, amount in values.get(
-                metric,
-                {}
-            ).items():
+            for day, amount in values.get(metric, {}).items():
 
-                if period_matches(
-                    day,
-                    period_type,
-                    period_key
-                ):
+                if period_matches(day, period_type, period_key):
 
                     totals[int(uid)] += int(amount)
 
@@ -839,130 +809,63 @@ class TopStats(commands.Cog):
 
             current = now_wib()
 
-            for (gid, uid), session in (
-                self._active_voice.items()
-            ):
+            for (gid, uid), session in self._active_voice.items():
 
-                if (
-                    gid != guild.id
-                    or not session.get("casis_active")
-                ):
+                if gid != guild.id or not session.get("casis_active"):
                     continue
 
                 for day, seconds in self.split_seconds(
-                    session["last_checkpoint"],
-                    current
+                    session["last_checkpoint"], current
                 ):
 
-                    if period_matches(
-                        day,
-                        period_type,
-                        period_key
-                    ):
+                    if period_matches(day, period_type, period_key):
 
                         totals[uid] += seconds
 
         return totals
 
-    def aggregate_role(
-        self,
-        guild,
-        role,
-        metric,
-        period
-    ):
+    def aggregate_role(self, guild, role, metric, period):
 
         if role.id == CASIS_ROLE_ID:
 
-            totals = self.aggregate_casis(
-                guild,
-                metric,
-                period
-            )
+            totals = self.aggregate_casis(guild, metric, period)
 
         else:
 
-            totals = self.aggregate_general(
-                guild,
-                metric,
-                period
-            )
+            totals = self.aggregate_general(guild, metric, period)
 
         # allowed IDs diberikan oleh caller melalui scan streaming.
         allowed = self._role_member_ids.get((guild.id, role.id), set())
 
-        return {
-            uid: value
-            for uid, value in totals.items()
-            if uid in allowed
-        }
+        return {uid: value for uid, value in totals.items() if uid in allowed}
 
     @staticmethod
     def sorted_ranking(totals):
 
-        return sorted(
-            totals.items(),
-            key=lambda item: (
-                -item[1],
-                item[0]
-            )
-        )
+        return sorted(totals.items(), key=lambda item: (-item[1], item[0]))
 
     @staticmethod
-    def active_days(
-        gd,
-        user_id,
-        casis=False,
-        period="all"
-    ):
+    def active_days(gd, user_id, casis=False, period="all"):
 
-        period_type, period_key = valid_period(
-            period
-        )
+        period_type, period_key = valid_period(period)
 
         if casis:
 
-            source = gd.get(
-                "casis",
-                {}
-            ).get(
-                str(user_id),
-                {}
-            )
+            source = gd.get("casis", {}).get(str(user_id), {})
 
             if not source:
                 return 0
 
             chat_days = {
                 day
-                for day, count in source.get(
-                    "chat",
-                    {}
-                ).items()
-                if (
-                    int(count) > 0
-                    and period_matches(
-                        day,
-                        period_type,
-                        period_key
-                    )
-                )
+                for day, count in source.get("chat", {}).items()
+                if (int(count) > 0 and period_matches(day, period_type, period_key))
             }
 
             voice_days = {
                 day
-                for day, seconds in source.get(
-                    "voice_seconds",
-                    {}
-                ).items()
-                if (
-                    int(seconds) > 0
-                    and period_matches(
-                        day,
-                        period_type,
-                        period_key
-                    )
-                )
+                for day, seconds in source.get("voice_seconds", {}).items()
+                if (int(seconds) > 0 and period_matches(day, period_type, period_key))
             }
 
         else:
@@ -970,45 +873,20 @@ class TopStats(commands.Cog):
             chat_days = set()
             voice_days = set()
 
-            for day, values in gd.get(
-                "days",
-                {}
-            ).items():
+            for day, values in gd.get("days", {}).items():
 
-                if not period_matches(
-                    day,
-                    period_type,
-                    period_key
-                ):
+                if not period_matches(day, period_type, period_key):
                     continue
 
-                if int(
-                    values.get(
-                        "chat",
-                        {}
-                    ).get(
-                        str(user_id),
-                        0
-                    )
-                ) > 0:
+                if int(values.get("chat", {}).get(str(user_id), 0)) > 0:
 
                     chat_days.add(day)
 
-                if int(
-                    values.get(
-                        "voice_seconds",
-                        {}
-                    ).get(
-                        str(user_id),
-                        0
-                    )
-                ) > 0:
+                if int(values.get("voice_seconds", {}).get(str(user_id), 0)) > 0:
 
                     voice_days.add(day)
 
-        return len(
-            chat_days | voice_days
-        )
+        return len(chat_days | voice_days)
 
     # ========================================================
     # EMBED HELPERS
@@ -1020,43 +898,25 @@ class TopStats(commands.Cog):
             return member.display_name
         return f"User {user_id}"
 
-    def leaderboard_embed(
-        self,
-        guild,
-        title,
-        totals,
-        metric
-    ):
+    def leaderboard_embed(self, guild, title, totals, metric):
 
-        ranking = self.sorted_ranking(
-            totals
-        )[:TOP_LIMIT]
+        ranking = self.sorted_ranking(totals)[:TOP_LIMIT]
 
         embed = discord.Embed(
-            title=title,
-            color=discord.Color.blurple(),
-            timestamp=now_wib()
+            title=title, color=discord.Color.blurple(), timestamp=now_wib()
         )
 
         if not ranking:
 
-            embed.description = (
-                "Belum ada aktivitas yang tercatat "
-                "pada periode ini."
-            )
+            embed.description = "Belum ada aktivitas yang tercatat " "pada periode ini."
 
             return embed
 
         lines = []
 
-        for index, (uid, value) in enumerate(
-            ranking,
-            start=1
-        ):
+        for index, (uid, value) in enumerate(ranking, start=1):
 
-            name = discord.utils.escape_markdown(
-                self.get_member_name(guild, uid)
-            )
+            name = discord.utils.escape_markdown(self.get_member_name(guild, uid))
 
             if metric == "chat":
 
@@ -1066,15 +926,11 @@ class TopStats(commands.Cog):
 
                 shown = format_duration(value)
 
-            lines.append(
-                f"**{index}.** {name} — `{shown}`"
-            )
+            lines.append(f"**{index}.** {name} — `{shown}`")
 
         embed.description = "\n".join(lines)
 
-        embed.set_footer(
-            text=f"Top {TOP_LIMIT} • {guild.name}"
-        )
+        embed.set_footer(text=f"Top {TOP_LIMIT} • {guild.name}")
 
         return embed
 
@@ -1096,47 +952,28 @@ class TopStats(commands.Cog):
 
     @commands.command(name="topstat")
     @commands.guild_only()
-    async def topstat(
-        self,
-        ctx,
-        period="all"
-    ):
+    async def topstat(self, ctx, period="all"):
 
         await self.wait_for_sync()
 
         if not self.parse_period_or_error(period):
 
             return await ctx.send(
-                "Format periode: "
-                "`all`, `YYYY-MM`, atau `YYYY-MM-DD`."
+                "Format periode: " "`all`, `YYYY-MM`, atau `YYYY-MM-DD`."
             )
 
-        chat = self.aggregate_general(
-            ctx.guild,
-            "chat",
-            period
-        )
+        chat = self.aggregate_general(ctx.guild, "chat", period)
 
-        voice = self.aggregate_general(
-            ctx.guild,
-            "voice_seconds",
-            period
-        )
+        voice = self.aggregate_general(ctx.guild, "voice_seconds", period)
 
         await ctx.send(
             embeds=[
                 self.leaderboard_embed(
-                    ctx.guild,
-                    f"Top 10 Chat • {period}",
-                    chat,
-                    "chat"
+                    ctx.guild, f"Top 10 Chat • {period}", chat, "chat"
                 ),
                 self.leaderboard_embed(
-                    ctx.guild,
-                    f"Top 10 Voice • {period}",
-                    voice,
-                    "voice_seconds"
-                )
+                    ctx.guild, f"Top 10 Voice • {period}", voice, "voice_seconds"
+                ),
             ]
         )
 
@@ -1146,12 +983,7 @@ class TopStats(commands.Cog):
 
     @commands.command(name="toprole")
     @commands.guild_only()
-    async def toprole(
-        self,
-        ctx,
-        role: discord.Role,
-        period="all"
-    ):
+    async def toprole(self, ctx, role: discord.Role, period="all"):
 
         await self.wait_for_sync()
 
@@ -1167,44 +999,28 @@ class TopStats(commands.Cog):
         except RuntimeError as exc:
             return await ctx.send(str(exc))
 
-        chat = self.aggregate_role(
-            ctx.guild,
-            role,
-            "chat",
-            period
-        )
+        chat = self.aggregate_role(ctx.guild, role, "chat", period)
 
-        voice = self.aggregate_role(
-            ctx.guild,
-            role,
-            "voice_seconds",
-            period
-        )
+        voice = self.aggregate_role(ctx.guild, role, "voice_seconds", period)
 
         self._role_member_ids.pop((ctx.guild.id, role.id), None)
 
-        suffix = (
-            " • sejak mendapat role"
-            if role.id == CASIS_ROLE_ID
-            else ""
-        )
+        suffix = " • sejak mendapat role" if role.id == CASIS_ROLE_ID else ""
 
         await ctx.send(
             embeds=[
                 self.leaderboard_embed(
                     ctx.guild,
-                    f"Top 10 Chat • {role.name}"
-                    f"{suffix} • {period}",
+                    f"Top 10 Chat • {role.name}" f"{suffix} • {period}",
                     chat,
-                    "chat"
+                    "chat",
                 ),
                 self.leaderboard_embed(
                     ctx.guild,
-                    f"Top 10 Voice • {role.name}"
-                    f"{suffix} • {period}",
+                    f"Top 10 Voice • {role.name}" f"{suffix} • {period}",
                     voice,
-                    "voice_seconds"
-                )
+                    "voice_seconds",
+                ),
             ]
         )
 
@@ -1248,216 +1064,123 @@ class TopStats(commands.Cog):
         if not self.parse_period_or_error(period):
 
             return await ctx.send(
-                "Format periode: "
-                "`all`, `YYYY-MM`, atau `YYYY-MM-DD`."
+                "Format periode: " "`all`, `YYYY-MM`, atau `YYYY-MM-DD`."
             )
 
-        is_casis = (
-            member.get_role(CASIS_ROLE_ID) is not None
-        )
+        is_casis = member.get_role(CASIS_ROLE_ID) is not None
 
         if is_casis:
 
-            chat = self.aggregate_casis(
-                ctx.guild,
-                "chat",
-                period
-            )
+            chat = self.aggregate_casis(ctx.guild, "chat", period)
 
-            voice = self.aggregate_casis(
-                ctx.guild,
-                "voice_seconds",
-                period
-            )
+            voice = self.aggregate_casis(ctx.guild, "voice_seconds", period)
 
             casis_store = self.guild_data(ctx.guild.id).get("casis", {})
             cohort = {int(uid) for uid in casis_store.keys()}
 
-            casis_data = casis_store.get(
-                str(member.id),
-                {}
-            )
+            casis_data = casis_store.get(str(member.id), {})
 
-            started = casis_data.get(
-                "started_at"
-            )
+            started = casis_data.get("started_at")
 
             parsed = parse_iso(started)
 
             start_text = (
-                f"<t:{int(parsed.timestamp())}:F>"
-                if parsed
-                else "baseline tersedia"
+                f"<t:{int(parsed.timestamp())}:F>" if parsed else "baseline tersedia"
             )
 
-            scope_text = (
-                f"Sejak mendapat role Casis: {start_text}"
-            )
+            scope_text = f"Sejak mendapat role Casis: {start_text}"
 
         else:
 
-            chat = self.aggregate_general(
-                ctx.guild,
-                "chat",
-                period
-            )
+            chat = self.aggregate_general(ctx.guild, "chat", period)
 
-            voice = self.aggregate_general(
-                ctx.guild,
-                "voice_seconds",
-                period
-            )
+            voice = self.aggregate_general(ctx.guild, "voice_seconds", period)
 
             cohort = set(chat.keys()) | set(voice.keys())
 
-            scope_text = (
-                "Statistik keseluruhan akun"
-            )
+            scope_text = "Statistik keseluruhan akun"
 
-        chat_count = chat.get(
-            member.id,
-            0
+        chat_count = chat.get(member.id, 0)
+
+        voice_seconds = voice.get(member.id, 0)
+
+        chat_sorted = self.sorted_ranking(
+            {uid: value for uid, value in chat.items() if uid in cohort}
         )
 
-        voice_seconds = voice.get(
-            member.id,
-            0
+        voice_sorted = self.sorted_ranking(
+            {uid: value for uid, value in voice.items() if uid in cohort}
         )
-
-        chat_sorted = self.sorted_ranking({
-            uid: value
-            for uid, value in chat.items()
-            if uid in cohort
-        })
-
-        voice_sorted = self.sorted_ranking({
-            uid: value
-            for uid, value in voice.items()
-            if uid in cohort
-        })
 
         chat_rank = next(
             (
                 rank
-                for rank, (uid, _) in enumerate(
-                    chat_sorted,
-                    start=1
-                )
+                for rank, (uid, _) in enumerate(chat_sorted, start=1)
                 if uid == member.id
             ),
-            None
+            None,
         )
 
         voice_rank = next(
             (
                 rank
-                for rank, (uid, _) in enumerate(
-                    voice_sorted,
-                    start=1
-                )
+                for rank, (uid, _) in enumerate(voice_sorted, start=1)
                 if uid == member.id
             ),
-            None
+            None,
         )
 
-        gd = self.guild_data(
-            ctx.guild.id
-        )
+        gd = self.guild_data(ctx.guild.id)
 
-        active = self.active_days(
-            gd,
-            member.id,
-            casis=is_casis,
-            period=period
-        )
+        active = self.active_days(gd, member.id, casis=is_casis, period=period)
 
-        avg_chat = (
-            round(chat_count / active, 1)
-            if active
-            else 0
-        )
+        avg_chat = round(chat_count / active, 1) if active else 0
 
         avg_voice = (
-            format_duration(
-                int(voice_seconds / active)
-            )
-            if active
-            else "0 menit"
+            format_duration(int(voice_seconds / active)) if active else "0 menit"
         )
 
         embed = discord.Embed(
             title=f"Statistik {member.display_name}",
             color=discord.Color.blurple(),
-            timestamp=now_wib()
+            timestamp=now_wib(),
         )
 
-        embed.set_thumbnail(
-            url=member.display_avatar.url
+        embed.set_thumbnail(url=member.display_avatar.url)
+
+        embed.add_field(name="Chat", value=f"`{chat_count:,}` pesan", inline=True)
+
+        embed.add_field(
+            name="Voice", value=f"`{format_duration(voice_seconds)}`", inline=True
+        )
+
+        embed.add_field(name="Hari Aktif", value=f"`{active}` hari", inline=True)
+
+        embed.add_field(
+            name="Rata-rata Chat", value=f"`{avg_chat}` pesan/hari", inline=True
         )
 
         embed.add_field(
-            name="Chat",
-            value=f"`{chat_count:,}` pesan",
-            inline=True
-        )
-
-        embed.add_field(
-            name="Voice",
-            value=f"`{format_duration(voice_seconds)}`",
-            inline=True
-        )
-
-        embed.add_field(
-            name="Hari Aktif",
-            value=f"`{active}` hari",
-            inline=True
-        )
-
-        embed.add_field(
-            name="Rata-rata Chat",
-            value=f"`{avg_chat}` pesan/hari",
-            inline=True
-        )
-
-        embed.add_field(
-            name="Rata-rata Voice",
-            value=f"`{avg_voice}`/hari",
-            inline=True
+            name="Rata-rata Voice", value=f"`{avg_voice}`/hari", inline=True
         )
 
         embed.add_field(
             name="Peringkat Chat",
-            value=(
-                f"`#{chat_rank}`"
-                if chat_rank
-                else "`Belum masuk ranking`"
-            ),
-            inline=True
+            value=(f"`#{chat_rank}`" if chat_rank else "`Belum masuk ranking`"),
+            inline=True,
         )
 
         embed.add_field(
             name="Peringkat Voice",
-            value=(
-                f"`#{voice_rank}`"
-                if voice_rank
-                else "`Belum masuk ranking`"
-            ),
-            inline=True
+            value=(f"`#{voice_rank}`" if voice_rank else "`Belum masuk ranking`"),
+            inline=True,
         )
 
-        embed.add_field(
-            name="Cakupan Data",
-            value=scope_text,
-            inline=False
-        )
+        embed.add_field(name="Cakupan Data", value=scope_text, inline=False)
 
-        embed.set_footer(
-            text=f"Periode: {period} • nanZ Statistics"
-        )
+        embed.set_footer(text=f"Periode: {period} • nanZ Statistics")
 
-        await ctx.send(
-            embed=embed
-        )
+        await ctx.send(embed=embed)
 
     # ========================================================
     # COMMAND: STAFFSTATS
@@ -1465,20 +1188,14 @@ class TopStats(commands.Cog):
 
     @commands.command(name="staffstats")
     @commands.guild_only()
-    async def staffstats(
-        self,
-        ctx,
-        role: discord.Role,
-        period="all"
-    ):
+    async def staffstats(self, ctx, role: discord.Role, period="all"):
 
         await self.wait_for_sync()
 
         if not self.parse_period_or_error(period):
 
             return await ctx.send(
-                "Format periode: "
-                "`all`, `YYYY-MM`, atau `YYYY-MM-DD`."
+                "Format periode: " "`all`, `YYYY-MM`, atau `YYYY-MM-DD`."
             )
 
         try:
@@ -1488,29 +1205,16 @@ class TopStats(commands.Cog):
 
         self._role_member_ids[(ctx.guild.id, role.id)] = role_member_ids
 
-        chat = self.aggregate_role(
-            ctx.guild,
-            role,
-            "chat",
-            period
-        )
+        chat = self.aggregate_role(ctx.guild, role, "chat", period)
 
-        voice = self.aggregate_role(
-            ctx.guild,
-            role,
-            "voice_seconds",
-            period
-        )
+        voice = self.aggregate_role(ctx.guild, role, "voice_seconds", period)
 
         self._role_member_ids.pop((ctx.guild.id, role.id), None)
 
         active_ids = {
             uid
             for uid in set(chat) | set(voice)
-            if (
-                chat.get(uid, 0) > 0
-                or voice.get(uid, 0) > 0
-            )
+            if (chat.get(uid, 0) > 0 or voice.get(uid, 0) > 0)
         }
 
         total_chat = sum(chat.values())
@@ -1522,66 +1226,42 @@ class TopStats(commands.Cog):
         embed = discord.Embed(
             title=f"Staff Statistics • {role.name}",
             color=discord.Color.blurple(),
-            timestamp=now_wib()
+            timestamp=now_wib(),
         )
 
-        embed.add_field(
-            name="Total Anggota",
-            value=f"`{total_count}`",
-            inline=True
-        )
+        embed.add_field(name="Total Anggota", value=f"`{total_count}`", inline=True)
 
-        embed.add_field(
-            name="Staff Aktif",
-            value=f"`{active_count}`",
-            inline=True
-        )
+        embed.add_field(name="Staff Aktif", value=f"`{active_count}`", inline=True)
 
         embed.add_field(
             name="Staff Belum Aktif",
             value=f"`{max(0, total_count - active_count)}`",
-            inline=True
+            inline=True,
         )
 
-        embed.add_field(
-            name="Total Chat",
-            value=f"`{total_chat:,}` pesan",
-            inline=True
-        )
+        embed.add_field(name="Total Chat", value=f"`{total_chat:,}` pesan", inline=True)
 
         embed.add_field(
-            name="Total Voice",
-            value=f"`{format_duration(total_voice)}`",
-            inline=True
+            name="Total Voice", value=f"`{format_duration(total_voice)}`", inline=True
         )
 
         if total_count:
 
             embed.add_field(
                 name="Rata-rata Chat",
-                value=(
-                    f"`{round(total_chat / total_count, 1)}` "
-                    "pesan/orang"
-                ),
-                inline=True
+                value=(f"`{round(total_chat / total_count, 1)}` " "pesan/orang"),
+                inline=True,
             )
 
             embed.add_field(
                 name="Rata-rata Voice",
-                value=(
-                    f"`{format_duration(int(total_voice / total_count))}`"
-                    "/orang"
-                ),
-                inline=True
+                value=(f"`{format_duration(int(total_voice / total_count))}`" "/orang"),
+                inline=True,
             )
 
-        chat_top = self.sorted_ranking(
-            chat
-        )[:TOP_LIMIT]
+        chat_top = self.sorted_ranking(chat)[:TOP_LIMIT]
 
-        voice_top = self.sorted_ranking(
-            voice
-        )[:TOP_LIMIT]
+        voice_top = self.sorted_ranking(voice)[:TOP_LIMIT]
 
         def compact(items, metric):
 
@@ -1590,46 +1270,24 @@ class TopStats(commands.Cog):
 
             result = []
 
-            for rank, (uid, amount) in enumerate(
-                items,
-                start=1
-            ):
+            for rank, (uid, amount) in enumerate(items, start=1):
 
                 name = discord.utils.escape_markdown(
-                    self.get_member_name(
-                        ctx.guild,
-                        uid
-                    )
+                    self.get_member_name(ctx.guild, uid)
                 )
 
                 shown = (
-                    f"{amount:,} pesan"
-                    if metric == "chat"
-                    else format_duration(amount)
+                    f"{amount:,} pesan" if metric == "chat" else format_duration(amount)
                 )
 
-                result.append(
-                    f"**{rank}.** {name} — `{shown}`"
-                )
+                result.append(f"**{rank}.** {name} — `{shown}`")
 
             return "\n".join(result)
 
-        embed.add_field(
-            name="Top Chat",
-            value=compact(
-                chat_top,
-                "chat"
-            ),
-            inline=False
-        )
+        embed.add_field(name="Top Chat", value=compact(chat_top, "chat"), inline=False)
 
         embed.add_field(
-            name="Top Voice",
-            value=compact(
-                voice_top,
-                "voice"
-            ),
-            inline=False
+            name="Top Voice", value=compact(voice_top, "voice"), inline=False
         )
 
         if role.id == CASIS_ROLE_ID:
@@ -1640,16 +1298,12 @@ class TopStats(commands.Cog):
                     "Perhitungan tiap anggota dimulai "
                     "dari baseline saat role Casis diberikan."
                 ),
-                inline=False
+                inline=False,
             )
 
-        embed.set_footer(
-            text=f"Periode: {period} • nanZ Statistics"
-        )
+        embed.set_footer(text=f"Periode: {period} • nanZ Statistics")
 
-        await ctx.send(
-            embed=embed
-        )
+        await ctx.send(embed=embed)
 
     async def cog_command_error(self, ctx, error):
 
@@ -1703,10 +1357,7 @@ class TopStats(commands.Cog):
         if not message.guild:
             return
 
-        if not isinstance(
-            message.author,
-            discord.Member
-        ):
+        if not isinstance(message.author, discord.Member):
             return
 
         if message.author.bot:
@@ -1715,55 +1366,29 @@ class TopStats(commands.Cog):
         if message.webhook_id:
             return
 
-        self.increment_chat(
-            message.guild,
-            message.author
-        )
+        self.increment_chat(message.guild, message.author)
 
     @commands.Cog.listener()
-    async def on_voice_state_update(
-        self,
-        member,
-        before,
-        after
-    ):
+    async def on_voice_state_update(self, member, before, after):
 
         if member.bot:
             return
 
-
-        key = (
-            member.guild.id,
-            member.id
-        )
+        key = (member.guild.id, member.id)
 
         # Join voice.
-        if (
-            before.channel is None
-            and after.channel is not None
-        ):
+        if before.channel is None and after.channel is not None:
 
-            self.start_voice_session(
-                member
-            )
+            self.start_voice_session(member)
 
             return
 
         # Leave voice.
-        if (
-            before.channel is not None
-            and after.channel is None
-        ):
+        if before.channel is not None and after.channel is None:
 
-            self.checkpoint_voice_session(
-                member.guild.id,
-                member.id
-            )
+            self.checkpoint_voice_session(member.guild.id, member.id)
 
-            self._active_voice.pop(
-                key,
-                None
-            )
+            self._active_voice.pop(key, None)
 
             self.mark_dirty()
 
@@ -1771,55 +1396,31 @@ class TopStats(commands.Cog):
 
         # Channel switch, mute, deafen,
         # camera, and stream do not reset session.
-        if (
-            before.channel is not None
-            and after.channel is not None
-        ):
+        if before.channel is not None and after.channel is not None:
 
             if key not in self._active_voice:
 
-                self.start_voice_session(
-                    member
-                )
+                self.start_voice_session(member)
 
     @commands.Cog.listener()
-    async def on_member_update(
-        self,
-        before,
-        after
-    ):
+    async def on_member_update(self, before, after):
 
+        before_has = before.get_role(CASIS_ROLE_ID) is not None
 
-        before_has = (
-            before.get_role(CASIS_ROLE_ID) is not None
-        )
-
-        after_has = (
-            after.get_role(CASIS_ROLE_ID) is not None
-        )
+        after_has = after.get_role(CASIS_ROLE_ID) is not None
 
         if before_has == after_has:
             return
 
-        key = (
-            after.guild.id,
-            after.id
-        )
+        key = (after.guild.id, after.id)
 
-        session = self._active_voice.get(
-            key
-        )
+        session = self._active_voice.get(key)
 
         if session:
 
-            self.checkpoint_voice_session(
-                after.guild.id,
-                after.id
-            )
+            self.checkpoint_voice_session(after.guild.id, after.id)
 
-        gd = self.guild_data(
-            after.guild.id
-        )
+        gd = self.guild_data(after.guild.id)
 
         if after_has:
 
@@ -1827,7 +1428,7 @@ class TopStats(commands.Cog):
             gd["casis"][str(after.id)] = {
                 "started_at": iso_now(),
                 "chat": {},
-                "voice_seconds": {}
+                "voice_seconds": {},
             }
 
             if session:
@@ -1846,7 +1447,6 @@ class TopStats(commands.Cog):
     @commands.Cog.listener()
     async def on_member_join(self, member):
 
-
         if not member.bot and member.get_role(CASIS_ROLE_ID):
             gd = self.guild_data(member.guild.id)
             self.ensure_casis_user(gd, member.id, iso_now())
@@ -1863,9 +1463,7 @@ class TopStats(commands.Cog):
     # BACKGROUND TASKS
     # ========================================================
 
-    @tasks.loop(
-        seconds=VOICE_CHECKPOINT_INTERVAL
-    )
+    @tasks.loop(seconds=VOICE_CHECKPOINT_INTERVAL)
     async def voice_checkpoint_loop(self):
 
         await self.checkpoint_all_voice()
@@ -1875,9 +1473,7 @@ class TopStats(commands.Cog):
 
         await self.bot.wait_until_ready()
 
-    @tasks.loop(
-        seconds=SAVE_INTERVAL
-    )
+    @tasks.loop(seconds=SAVE_INTERVAL)
     async def save_loop(self):
 
         await self.save_data()
@@ -1896,64 +1492,47 @@ class TopStats(commands.Cog):
         self.voice_checkpoint_loop.start()
         self.save_loop.start()
 
-        self._ready_task = asyncio.create_task(
-            self.reconcile_voice_sessions()
-        )
+        self._ready_task = asyncio.create_task(self.reconcile_voice_sessions())
 
     def cog_unload(self):
 
         self.voice_checkpoint_loop.cancel()
         self.save_loop.cancel()
 
-        if (
-            self._ready_task
-            and not self._ready_task.done()
-        ):
+        if self._ready_task and not self._ready_task.done():
 
             self._ready_task.cancel()
 
         try:
 
-            asyncio.create_task(
-                self.shutdown_save()
-            )
+            asyncio.create_task(self.shutdown_save())
 
         except RuntimeError:
             pass
 
     async def shutdown_save(self):
 
-        for guild_id, user_id in list(
-            self._active_voice.keys()
-        ):
+        for guild_id, user_id in list(self._active_voice.keys()):
 
-            self.checkpoint_voice_session(
-                guild_id,
-                user_id
-            )
+            self.checkpoint_voice_session(guild_id, user_id)
 
-        await self.save_data(
-            force=True
-        )
+        await self.save_data(force=True)
 
 
 # ============================================================
 # SETUP
 # ============================================================
 
+
 async def setup(bot):
-    existing = {
-        command.name
-        for command in bot.commands
-    }
+    existing = {command.name for command in bot.commands}
 
     required = {"topstat", "toprole", "cekuser", "staffstats"}
     conflicts = required.intersection(existing)
 
     if conflicts:
         raise commands.CommandRegistrationError(
-            next(iter(conflicts)),
-            alias_conflict=False
+            next(iter(conflicts)), alias_conflict=False
         )
 
     if not bot.intents.members:

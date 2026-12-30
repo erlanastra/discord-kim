@@ -250,3 +250,11 @@ data/toxic_moderation.json
 donation_leaderboard.json
 donation_panel.json
 nanz_channel_guide.json
+
+# ML Activity Collector - Runtime Database
+ml_activity.db
+ml_activity.db-shm
+ml_activity.db-wal
+
+# Local source backups
+*.backup
