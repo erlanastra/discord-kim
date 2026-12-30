@@ -73,7 +73,7 @@ class AutoReply(commands.Cog):
         # =============================================
 
         self.badwords = [
-            "anjim",
+            "anjim","dongo", "pantek",
             "anjink",
             "anjing",
             "anj",
