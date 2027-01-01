@@ -91,6 +91,7 @@ async def load_cogs():
         "cogs.nanz_task",
         "cogs.about",
         "cogs.member_control",
+        "cogs.staff_live_activity",
         "cogs.hall_of_time",
         "cogs.welcome",
     ]
