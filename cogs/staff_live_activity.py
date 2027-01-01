@@ -148,9 +148,8 @@ class StaffLiveActivity(commands.Cog):
         if cog is None:
             return None
 
-        required = ("aggregate_general", "fetch_role_member_ids")
-        if not all(hasattr(cog, name) for name in required):
-            logger.error("Cog TopStats ditemukan, tetapi API yang dibutuhkan tidak tersedia.")
+        if not hasattr(cog, "aggregate_general"):
+            logger.error("Cog TopStats tidak memiliki aggregate_general().")
             return None
 
         return cog
@@ -418,11 +417,8 @@ class StaffLiveActivity(commands.Cog):
                 logger.warning("Menunggu cog TopStats tersedia; panel belum diperbarui.")
                 return
 
-            # TopStats performs an initial data/voice reconciliation at startup.
-            # Wait until at least one successful reconciliation before publishing.
-            if hasattr(topstats, "_sync_success") and not topstats._sync_success:
-                logger.info("Menunggu sinkronisasi awal TopStats selesai.")
-                return
+            # Do not block the panel on TopStats._sync_success.
+            # Read the existing aggregates directly; this cog does not collect data.
 
             roster_ok = await self.refresh_staff_roster(guild, role)
             if not roster_ok:
