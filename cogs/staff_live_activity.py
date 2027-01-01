@@ -399,20 +399,18 @@ class StaffLiveActivity(commands.Cog):
                 activity_percent = round(
                     activity_scores[user_id] * 100
                 )
-
-                rank_mark = {
+                rank_label = {
                     1: "🥇",
                     2: "🥈",
                     3: "🥉",
-                }.get(index, f"`{index}.`")
+                }.get(index, f"**{index:02d}.**")
 
                 lines.append(
-                    f"{rank_mark} **{name}**  ·  "
-                    f"`{activity_percent}%`  "
-                    f"💬 `{chat_count:,}`  "
-                    f"🎙️ `{format_voice_duration(voice_seconds)}`"
+                    f"{rank_label} **{name}**  ·  **{activity_percent}%**\n"
+                    f"　↳ 💬 {chat_count:,} pesan"
+                    f"　·　🎙️ {format_voice_duration(voice_seconds)}"
                 )
-
+                
             # Split fields to respect Discord's 1024-character limit.
             chunks = []
             current = []
