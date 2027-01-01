@@ -400,15 +400,15 @@ class StaffLiveActivity(commands.Cog):
                     activity_scores[user_id] * 100
                 )
                 rank_label = {
-                    1: "🥇",
-                    2: "🥈",
-                    3: "🥉",
+                    1: "<a:nama_emoji:1550870838947872829>",
+                    2: "<a:nama_emoji:1550871079914962975>",
+                    3: "<a:nama_emoji:1557778384333971546>",
                 }.get(index, f"**{index:02d}.**")
 
                 lines.append(
                     f"{rank_label} **{name}**  ·  **{activity_percent}%**\n"
-                    f"　↳ 💬 {chat_count:,} pesan"
-                    f"　·　🎙️ {format_voice_duration(voice_seconds)}"
+                    f"　↳ Chat: {chat_count:,} pesan"
+                    f"　·　Voice: {format_voice_duration(voice_seconds)}"
                 )
                 
             # Split fields to respect Discord's 1024-character limit.
