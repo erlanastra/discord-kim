@@ -10,7 +10,7 @@ import logging
 import os
 import tempfile
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import discord
 from discord.ext import commands, tasks
@@ -25,6 +25,9 @@ LIVE_CHANNEL_ID = 1588528458764656782
 
 # Panel refresh interval. TopStats also checkpoints voice every 60 seconds.
 UPDATE_INTERVAL_SECONDS = 60
+
+# Monthly reporting follows the same WIB timezone used by TopStats.
+WIB = timezone(timedelta(hours=7))
 
 # Staff roster is fetched once, then cached. Role-change events invalidate it.
 ROSTER_CACHE_SECONDS = 600
@@ -271,9 +274,12 @@ class StaffLiveActivity(commands.Cog):
         total_voice = sum(int(voice_totals.get(uid, 0)) for uid in staff_ids)
 
         now_ts = int(time.time())
+        current_month = datetime.now(WIB).strftime("%Y-%m")
+        month_label = datetime.now(WIB).strftime("%B %Y")
         embed = discord.Embed(
-            title="📊 LIVE STAFF ACTIVITY • nanZ",
+            title=f"📊 STAFF ACTIVITY • {month_label} • nanZ",
             description=(
+                f"**Periode:** `{current_month}` (bulan berjalan)\n"
                 f"**Role:** {role.name}\n"
                 f"**Total Staff:** `{len(staff_ids)}`\n"
                 f"**Total Chat:** `{total_chat:,}` pesan\n"
@@ -339,7 +345,7 @@ class StaffLiveActivity(commands.Cog):
 
         embed.set_footer(
             text=(
-                f"Sumber data: TopStats • Auto-update {UPDATE_INTERVAL_SECONDS} detik "
+                f"Sumber: TopStats • Periode bulanan WIB • Update tiap {UPDATE_INTERVAL_SECONDS} detik "
                 f"• {guild.name}"
             )
         )
@@ -423,10 +429,13 @@ class StaffLiveActivity(commands.Cog):
                 logger.warning("Roster Staff belum tersedia; panel belum diperbarui.")
                 return
 
-            # Read directly from the existing TopStats data and active voice sessions.
-            # No duplicate on_message or on_voice_state_update collectors are used.
-            chat_totals = topstats.aggregate_general(guild, "chat", "all")
-            voice_totals = topstats.aggregate_general(guild, "voice_seconds", "all")
+            # Read only the current calendar month (WIB) from existing TopStats.
+            # When the month changes, the period key changes automatically, so
+            # the panel starts the new month's totals without deleting history.
+            # Voice sessions crossing midnight/month boundaries are split by TopStats.
+            current_month = datetime.now(WIB).strftime("%Y-%m")
+            chat_totals = topstats.aggregate_general(guild, "chat", current_month)
+            voice_totals = topstats.aggregate_general(guild, "voice_seconds", current_month)
 
             embed = self.build_embed(
                 guild,
