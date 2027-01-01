@@ -92,6 +92,7 @@ async def load_cogs():
         "cogs.about",
         "cogs.member_control",
         "cogs.staff_live_activity",
+        "cogs.top_voice_alltime",
         "cogs.hall_of_time",
         "cogs.welcome",
     ]
