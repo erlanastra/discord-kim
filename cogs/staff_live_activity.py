@@ -407,8 +407,8 @@ class StaffLiveActivity(commands.Cog):
 
                 lines.append(
                     f"{rank_label} **{name}**  ·  **{activity_percent}%**\n"
-                    f"　↳ Chat: {chat_count:,} pesan"
-                    f"　·　Voice: {format_voice_duration(voice_seconds)}"
+                    f"　↳ Chat: `{chat_count:,} pesan`"
+                    f"　·　Voice: `{format_voice_duration(voice_seconds)}`"
                 )
                 
             # Split fields to respect Discord's 1024-character limit.
