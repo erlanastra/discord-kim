@@ -1018,11 +1018,10 @@ class WelcomeActionView(discord.ui.View):
         self.add_item(discord.ui.Button(
             label="Verifikasi", style=discord.ButtonStyle.link,
             url=f"https://discord.com/channels/1406557880475320340/{VERIFICATION_PANEL_CHANNEL_ID}",
-            emoji="📝",
         ))
 
     @discord.ui.button(
-        label="Sapa", emoji="👋", style=discord.ButtonStyle.secondary,
+        label="Sapa", style=discord.ButtonStyle.secondary,
         custom_id="nanz_welcome_sapa_v2",
     )
     async def wave_button(self, interaction: discord.Interaction, button: discord.ui.Button):
