@@ -8,7 +8,12 @@ import re
 # =========================================================
 # CONFIG
 # =========================================================
-VERIF_CHANNEL_ID = 1486913580161962054
+VERIF_CHANNEL_ID = 1588813748754321408
+WELCOME_CHANNEL_ID = 1406557882811682891
+TICKET_CATEGORY_ID = 1486913064564555786
+HELPER_CREW_ROLE_ID = 1564537724759973998
+MOD_DC_ROLE_ID = 1555556260269527151
+PEMBINA_OSIS_ROLE_ID = 1467360501745844446
 # Channel khusus data verifikasi untuk Approve / Deny
 DATA_VERIF_CHANNEL_ID = 1508683781698224241
 # Channel engagement / divisi yang menangani verifikasi
@@ -86,6 +91,8 @@ async def setup_verification_database():
             voice_notice_claim VARCHAR(64) NULL,
             voice_notice_sent TINYINT(1) NOT NULL DEFAULT 0,
             voice_channel_id BIGINT UNSIGNED NULL,
+            ticket_text_channel_id BIGINT UNSIGNED NULL,
+            ticket_voice_channel_id BIGINT UNSIGNED NULL,
             nama VARCHAR(100) NULL,
             asal VARCHAR(150) NULL,
             umur VARCHAR(16) NULL,
@@ -124,6 +131,16 @@ async def setup_verification_database():
         await db.execute(
             "ALTER TABLE nanz_verification_applications "
             "ADD COLUMN data_message_id BIGINT UNSIGNED NULL"
+        )
+    if not await _verify_column_exists(VERIFY_TABLE, "ticket_text_channel_id"):
+        await db.execute(
+            "ALTER TABLE nanz_verification_applications "
+            "ADD COLUMN ticket_text_channel_id BIGINT UNSIGNED NULL"
+        )
+    if not await _verify_column_exists(VERIFY_TABLE, "ticket_voice_channel_id"):
+        await db.execute(
+            "ALTER TABLE nanz_verification_applications "
+            "ADD COLUMN ticket_voice_channel_id BIGINT UNSIGNED NULL"
         )
     # Jangan reset reminder_count saat startup. Nilai ini sekarang berarti
     # jumlah reminder yang sudah dikirim untuk aplikasi tersebut (maksimal 3).
@@ -230,8 +247,6 @@ async def fail_submission(guild_id, user_id, token, app_id=None):
         print(f"[VERIFY][DB] Gagal menandai submission gagal token={token}: {exc}")
 async def resolve_application(interaction, app_id, user_id):
     """Cocokkan tombol dengan pesan dan pengajuan yang tepat, termasuk pesan lama."""
-    if interaction.channel_id != DATA_VERIF_CHANNEL_ID:
-        return None
     guild_id = interaction.guild.id
     if app_id:
         row = await db.fetchone(
@@ -241,6 +256,9 @@ async def resolve_application(interaction, app_id, user_id):
         if not row:
             return None
         msg_id = row.get('staff_message_id')
+        channel_id = row.get('staff_channel_id')
+        if channel_id and int(channel_id) != int(interaction.channel_id):
+            return None
         if msg_id and int(msg_id) != int(interaction.message.id):
             return None
         return row
@@ -253,8 +271,8 @@ async def resolve_application(interaction, app_id, user_id):
     if not active or not active.get('current_app_id'):
         return None
     row = await db.fetchone(
-        "SELECT * FROM nanz_verification_applications WHERE id=%s AND staff_message_id=%s LIMIT 1",
-        int(active['current_app_id']), int(interaction.message.id)
+        "SELECT * FROM nanz_verification_applications WHERE id=%s AND staff_message_id=%s AND staff_channel_id=%s LIMIT 1",
+        int(active['current_app_id']), int(interaction.message.id), int(interaction.channel_id)
     )
     return row
 async def claim_decision(interaction, app_row, decision_status):
@@ -878,6 +896,99 @@ async def handle_voice_verif(
         ephemeral=True,
     )
 # =========================================================
+# PRIVATE VERIFICATION TICKETS
+# =========================================================
+def verification_staff_role_ids():
+    return (HELPER_CREW_ROLE_ID, PEMBINA_OSIS_ROLE_ID, MOD_DC_ROLE_ID)
+
+async def create_verification_ticket(guild, member, app_id):
+    category = guild.get_channel(TICKET_CATEGORY_ID)
+    if not isinstance(category, discord.CategoryChannel):
+        try:
+            category = await guild.fetch_channel(TICKET_CATEGORY_ID)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            category = None
+    if not isinstance(category, discord.CategoryChannel):
+        raise RuntimeError("Kategori ticket verifikasi tidak ditemukan atau bukan kategori.")
+
+    overwrites = {
+        guild.default_role: discord.PermissionOverwrite(view_channel=False),
+        member: discord.PermissionOverwrite(
+            view_channel=True, read_message_history=True,
+            send_messages=True, attach_files=True, embed_links=True,
+            connect=True, speak=True, stream=True,
+        ),
+        guild.me: discord.PermissionOverwrite(
+            view_channel=True, read_message_history=True,
+            send_messages=True, manage_channels=True, manage_messages=True,
+            connect=True, speak=True, move_members=True,
+        ),
+    }
+    for role_id in verification_staff_role_ids():
+        role = guild.get_role(role_id)
+        if role:
+            overwrites[role] = discord.PermissionOverwrite(
+                view_channel=True, read_message_history=True,
+                send_messages=True, manage_messages=True,
+                connect=True, speak=True, move_members=True,
+            )
+    safe_name = re.sub(r"[^a-z0-9-]", "-", member.display_name.lower())
+    safe_name = re.sub(r"-+", "-", safe_name).strip("-")[:24] or str(member.id)[-6:]
+    topic = "nanZ_VERIFY_APP:{} USER:{}".format(app_id, member.id)
+    text_channel = await guild.create_text_channel(
+        name="verif-{}".format(safe_name), category=category,
+        overwrites=overwrites, topic=topic,
+        reason="Membuat ticket verifikasi nanZ untuk {}".format(member),
+    )
+    try:
+        voice_channel = await guild.create_voice_channel(
+            name="Voice Verif - {}".format(safe_name), category=category,
+            overwrites=overwrites, user_limit=5,
+            reason="Membuat voice verifikasi nanZ untuk {}".format(member),
+        )
+    except Exception:
+        try:
+            await text_channel.delete(reason="Pembuatan voice ticket gagal")
+        except Exception:
+            pass
+        raise
+    return text_channel, voice_channel
+
+async def cleanup_verification_ticket(guild, app_row):
+    ids = [app_row.get("ticket_text_channel_id"), app_row.get("ticket_voice_channel_id")]
+    for channel_id in ids:
+        if not channel_id:
+            continue
+        channel = guild.get_channel(int(channel_id))
+        if channel is None:
+            try:
+                channel = await guild.fetch_channel(int(channel_id))
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                channel = None
+        if channel is not None:
+            try:
+                await channel.delete(reason="Ticket verifikasi telah selesai")
+            except (discord.Forbidden, discord.HTTPException) as exc:
+                print("[VERIFY][app={}] Gagal menghapus ticket {}: {}".format(app_row.get("id"), channel_id, exc))
+
+async def notify_verification_complete(bot, member, staff_member):
+    channel = bot.get_channel(WELCOME_CHANNEL_ID)
+    if channel is None:
+        try:
+            channel = await bot.fetch_channel(WELCOME_CHANNEL_ID)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
+            print("[VERIFY] Channel chat/welcome tidak tersedia: {}".format(exc))
+            return
+    embed = discord.Embed(
+        title="Verifikasi Selesai!",
+        description="{} telah menyelesaikan verifikasi dan resmi menjadi bagian dari **nanZ Community**. Selamat bergabung!".format(member.mention),
+        color=0x57F287,
+    )
+    embed.set_thumbnail(url=member.display_avatar.url)
+    embed.set_footer(text="Disetujui oleh {}".format(staff_member.display_name))
+    await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions(users=True, roles=False))
+
+# =========================================================
 # VERIFY MODAL
 # =========================================================
 class VerifyModal(
@@ -994,203 +1105,73 @@ class VerifyModal(
         # =====================================================
         # DATA LENGKAP + APPROVE/DENY
         # =====================================================
-        verif_channel = (
-            interaction.client.get_channel(
-                DATA_VERIF_CHANNEL_ID
+        try:
+            app_id = await create_application(
+                guild.id, interaction.user.id, claim_token,
+                self.nama.value.strip(), self.asal.value.strip(), self.umur,
+                self.gender, medsos_final, followers, link
             )
-        )
-        if verif_channel:
+        except Exception as exc:
+            print("[VERIFY][user={}] Gagal menyimpan pengajuan ke DB: {}".format(interaction.user.id, exc))
+            await fail_submission(guild.id, interaction.user.id, claim_token)
+            await safe_followup(interaction, "Data belum berhasil disimpan. Silakan coba lagi beberapa saat lagi.", ephemeral=True)
+            return
+
+        text_ticket = None
+        voice_ticket = None
+        try:
+            text_ticket, voice_ticket = await create_verification_ticket(guild, interaction.user, app_id)
+            await db.execute(
+                "UPDATE nanz_verification_applications SET ticket_text_channel_id=%s,ticket_voice_channel_id=%s,voice_channel_id=%s WHERE id=%s",
+                text_ticket.id, voice_ticket.id, voice_ticket.id, app_id
+            )
             embed = discord.Embed(
                 title="Data Verifikasi Baru",
                 description=(
-                    f"{NANZ_ARROW_BLUE} "
-                    f"{interaction.user.mention} "
-                    "telah mengirim data verifikasi.\n"
-                    f"{NANZ_GEAR} Silakan lakukan "
-                    "**Approve** atau **Deny** "
-                    "setelah melakukan konfirmasi."
-                ),
+                    "{} {} telah mengirim data verifikasi.\n"
+                    "{} Silakan lakukan **Approve** atau **Deny** setelah melakukan konfirmasi."
+                ).format(NANZ_ARROW_BLUE, interaction.user.mention, NANZ_GEAR),
                 color=0x5865F2,
             )
-            embed.add_field(
-                name="Member",
-                value=(
-                    f"{interaction.user.mention}\n"
-                    f"`{interaction.user.id}`"
-                ),
-                inline=False,
-            )
-            embed.add_field(
-                name="Nama",
-                value=self.nama.value,
-                inline=True,
-            )
-            embed.add_field(
-                name="Asal",
-                value=self.asal.value,
-                inline=True,
-            )
-            embed.add_field(
-                name="Umur",
-                value=self.umur,
-                inline=True,
-            )
-            embed.add_field(
-                name="Gender",
-                value=(
-                    "Siswa"
-                    if self.gender == "L"
-                    else "Siswi"
-                ),
-                inline=True,
-            )
-            embed.add_field(
-                name="Medsos",
-                value=medsos_final,
-                inline=False,
-            )
-            embed.add_field(
-                name="Followers",
-                value=followers,
-                inline=True,
-            )
+            embed.add_field(name="Member", value="{}\n`{}`".format(interaction.user.mention, interaction.user.id), inline=False)
+            embed.add_field(name="Nama", value=self.nama.value, inline=True)
+            embed.add_field(name="Asal", value=self.asal.value, inline=True)
+            embed.add_field(name="Umur", value=self.umur, inline=True)
+            embed.add_field(name="Gender", value="Siswa" if self.gender == "L" else "Siswi", inline=True)
+            embed.add_field(name="Medsos", value=medsos_final, inline=False)
+            embed.add_field(name="Followers", value=followers, inline=True)
+            embed.add_field(name="Voice Verifikasi", value=voice_ticket.mention, inline=False)
             if link:
-                embed.add_field(
-                    name="Profile",
-                    value=(
-                        f"{NANZ_LINK} "
-                        f"[Buka Profile]({link})"
-                    ),
-                    inline=False,
-                )
-            embed.set_thumbnail(
-                url=interaction.user.display_avatar.url
-            )
-            try:
-                app_id = await create_application(
-                    guild.id, interaction.user.id, claim_token,
-                    self.nama.value.strip(), self.asal.value.strip(), self.umur,
-                    self.gender, medsos_final, followers, link
-                )
-            except Exception as exc:
-                print(f"[VERIFY][user={interaction.user.id}][MENGISI_DATA] Gagal menyimpan pengajuan ke DB: {exc}")
-                await fail_submission(guild.id, interaction.user.id, claim_token)
-                await safe_followup(interaction, "Data belum berhasil disimpan. Silakan coba lagi beberapa saat lagi.", ephemeral=True)
-                return
+                embed.add_field(name="Profile", value="{} [Buka Profile]({})".format(NANZ_LINK, link), inline=False)
             embed.add_field(name="Application ID", value=str(app_id), inline=True)
-            view = VerifyView(
-                self.bot,
-                interaction.user.id,
-                self.nama.value,
-                self.asal.value,
-                self.umur,
-                self.gender,
-                medsos_final,
-                followers,
-                link,
-                app_id,
+            embed.set_thumbnail(url=interaction.user.display_avatar.url)
+            staff_message = await text_ticket.send(
+                content="**Ticket verifikasi baru:** {} <@&{}> <@&{}> <@&{}>".format(
+                    interaction.user.mention, HELPER_CREW_ROLE_ID, PEMBINA_OSIS_ROLE_ID, MOD_DC_ROLE_ID
+                ),
+                embed=embed,
+                view=VerifyView(
+                    self.bot, interaction.user.id, self.nama.value, self.asal.value,
+                    self.umur, self.gender, medsos_final, followers, link, app_id,
+                ),
+                allowed_mentions=discord.AllowedMentions(users=True, roles=True),
             )
-            try:
-                staff_message = await verif_channel.send(
-                    content=(
-                        "**Verifikasi baru:** "
-                        f"{interaction.user.mention}"
-                    ),
-                    embed=embed,
-                    view=view,
-                    allowed_mentions=discord.AllowedMentions(users=True),
-                )
-            except Exception as e:
-                print(f"[VERIFY][app={app_id}][MENUNGGU_VOICE] Gagal mengirim data verifikasi ke staff: {e}")
-                await fail_submission(guild.id, interaction.user.id, claim_token, app_id)
-                await safe_followup(interaction, "Data tersimpan, tetapi notifikasi staff gagal dikirim. Hubungi staff atau coba lagi nanti.", ephemeral=True)
-                return
-            # If Discord accepted the message but the DB update fails, keep the application
-            # pending. The embedded Application ID still allows safe processing without
-            # staff_message_id, and we avoid inviting a duplicate submission.
-            try:
-                await db.execute(
-                    "UPDATE nanz_verification_applications SET staff_message_id=%s,staff_channel_id=%s WHERE id=%s",
-                    staff_message.id, verif_channel.id, app_id
-                )
-            except Exception as e:
-                print(f"[VERIFY][app={app_id}][MENUNGGU_VOICE] Pesan staff terkirim tetapi message ID gagal disimpan: {e}")
-        else:
-            print(f"[VERIFY][user={interaction.user.id}][MENGISI_DATA] DATA_VERIF_CHANNEL tidak ditemukan.")
+            await db.execute(
+                "UPDATE nanz_verification_applications SET staff_message_id=%s,staff_channel_id=%s WHERE id=%s",
+                staff_message.id, text_ticket.id, app_id
+            )
+        except Exception as exc:
+            print("[VERIFY][app={}] Gagal membuat ticket/mengirim ke staff: {}".format(app_id, exc))
+            for channel in (text_ticket, voice_ticket):
+                if channel:
+                    try:
+                        await channel.delete(reason="Gagal menyiapkan ticket verifikasi")
+                    except Exception:
+                        pass
             await fail_submission(guild.id, interaction.user.id, claim_token, app_id)
-            await safe_followup(interaction, "Channel verifikasi staff tidak ditemukan. Hubungi admin.", ephemeral=True)
+            await safe_followup(interaction, "Pengajuan belum dapat diteruskan karena ticket staff gagal dibuat. Hubungi staff atau coba lagi nanti.", ephemeral=True)
             return
-        # =====================================================
-        # RECONCILE VOICE STATE AFTER APPLICATION CREATION
-        # =====================================================
-        # The member may have joined a verification voice channel before
-        # submitting this form. In that case on_voice_state_update already
-        # fired while no pending application existed, so it could not notify
-        # staff. Re-check the member's current voice state now that the
-        # application and staff message exist. mark_voice_arrival uses a DB
-        # claim token, so this is safe if the voice event runs at the same time.
-        current_voice = getattr(interaction.user, "voice", None)
-        current_channel = getattr(current_voice, "channel", None)
-        if current_channel and current_channel.id in VOICE_VERIF_CHANNEL_IDS:
-            try:
-                await mark_voice_arrival(
-                    self.bot,
-                    interaction.user,
-                    current_channel,
-                )
-            except Exception as exc:
-                print(
-                    f"[VERIFY][user={interaction.user.id}][MENUNGGU_STAFF] "
-                    f"Re-check voice setelah submit gagal: {exc}"
-                )
-        # =====================================================
-        # NOTIF ENGAGEMENT
-        # =====================================================
-        engagement = (
-            interaction.client.get_channel(
-                ENGAGEMENT_CHANNEL_ID
-            )
-        )
-        if engagement:
-            notice = discord.Embed(
-                title="Member Mengisi Data Verifikasi",
-                description=(
-                    f"{NANZ_ARROW_BLUE} "
-                    f"{interaction.user.mention} "
-                    "telah mengirim data verifikasi.\n"
-                    f"{NANZ_GEAR} Data lengkap dan tombol "
-                    "**Approve/Deny** ada di "
-                    f"<#{DATA_VERIF_CHANNEL_ID}>."
-                ),
-                color=0x5865F2,
-            )
-            notice.add_field(
-                name="Member",
-                value=(
-                    f"{interaction.user.mention}\n"
-                    f"`{interaction.user.id}`"
-                ),
-                inline=False,
-            )
-            notice.set_thumbnail(
-                url=interaction.user.display_avatar.url
-            )
-            try:
-                await engagement.send(
-                    content=(
-                        f"<@&{ENGAGEMENT_ROLE_ID}>"
-                    ),
-                    embed=notice,
-                    allowed_mentions=discord.AllowedMentions(
-                        users=True,
-                        roles=True,
-                    ),
-                )
-            except discord.HTTPException as e:
-                print(
-                    f"[VERIFY] Gagal mengirim "
-                    f"engagement notice: {e}"
-                )
+
         # =====================================================
         # RESPONSE KE MEMBER
         # =====================================================
@@ -1200,11 +1181,11 @@ class VerifyModal(
         try:
             await interaction.user.send(
                 "✅ **Data verifikasi nanZ kamu sudah kami terima.**\n\n"
-                "Data kamu sedang diproses oleh staff. Untuk sekarang, kamu cukup menunggu kabar.\n"
-                "Jika staff perlu melakukan voice verification, staff akan **men-tag kamu** untuk mengajakmu "
-                "ke voice channel verifikasi. Mohon perhatikan notifikasi Discord dan jangan mengirim ulang "
-                "formulir selama pengajuan ini masih diproses.\n\n"
-                "Terima kasih sudah menunggu!"
+                + (
+                    "Data kamu sedang diproses oleh staff. Kamu bisa bergabung ke voice ticket berikut: "
+                    "{}\nJangan mengirim ulang formulir selama pengajuan ini masih diproses.\n\n"
+                    "Terima kasih sudah menunggu!"
+                ).format(voice_ticket.mention)
             )
             dm_sent = True
         except (discord.Forbidden, discord.HTTPException) as exc:
@@ -1212,14 +1193,13 @@ class VerifyModal(
                 f"[VERIFY][app={app_id}][DM_CONFIRMATION] Gagal mengirim DM konfirmasi "
                 f"ke user {interaction.user.id}: {exc}"
             )
-        view = VoiceVerifyButtonView(self.bot)
+        view = None
         response_text = (
             "✅ **Data verifikasi berhasil dikirim!**\n\n"
-            "Data kamu sedang diproses oleh staff. Kamu tidak perlu mengirim ulang formulir.\n"
-            "Silakan tunggu kabar; jika staff perlu melakukan voice verification, staff akan men-tag kamu "
-            "untuk mengajakmu ke voice channel verifikasi.\n\n"
-            "Tekan tombol **Join Voice Verif** di bawah hanya jika kamu siap mengikuti proses voice verification."
-        )
+            "Ticket khusus sudah dibuat untuk kamu dan staff. Silakan masuk ke {} untuk konfirmasi data, "
+            "atau tunggu staff menghubungimu di ticket tersebut.\n\n"
+            "Jangan mengirim ulang formulir selama pengajuan ini masih diproses."
+        ).format(voice_ticket.mention)
         if dm_sent:
             response_text += "\n\n📩 Aku juga sudah mengirim konfirmasi ke DM kamu."
         else:
@@ -1667,11 +1647,7 @@ class VerifyView(
         # Validasi staff: role engagement atau izin moderasi/admin.
         staff_member = interaction.user
         staff_roles = getattr(staff_member, "roles", [])
-        is_staff = (
-            getattr(getattr(staff_member, "guild_permissions", None), "administrator", False)
-            or getattr(getattr(staff_member, "guild_permissions", None), "manage_messages", False)
-            or any(role.id == ENGAGEMENT_ROLE_ID for role in staff_roles)
-        )
+        is_staff = any(role.id in (PEMBINA_OSIS_ROLE_ID, MOD_DC_ROLE_ID) for role in staff_roles)
         if not is_staff:
             await safe_followup(interaction, "Kamu tidak memiliki izin untuk memproses verifikasi ini.", ephemeral=True)
             return
@@ -2142,6 +2118,11 @@ class VerifyView(
                     ephemeral=True,
                 )
                 return
+        # Ticket selesai: hapus channel teks dan voice, lalu umumkan di chat/welcome.
+        try:
+            await cleanup_verification_ticket(interaction.guild, app_row)
+        except Exception as exc:
+            print("[VERIFY][app={}] Gagal cleanup/notifikasi selesai: {}".format(app_row['id'], exc))
         # =================================================
         # RESPONSE
         # =================================================
@@ -2241,11 +2222,7 @@ class VerifyView(
                 member = None
         staff_member = interaction.user
         staff_roles = getattr(staff_member, "roles", [])
-        is_staff = (
-            getattr(getattr(staff_member, "guild_permissions", None), "administrator", False)
-            or getattr(getattr(staff_member, "guild_permissions", None), "manage_messages", False)
-            or any(role.id == ENGAGEMENT_ROLE_ID for role in staff_roles)
-        )
+        is_staff = any(role.id in (PEMBINA_OSIS_ROLE_ID, MOD_DC_ROLE_ID) for role in staff_roles)
         if not is_staff:
             await safe_followup(interaction, "Kamu tidak memiliki izin untuk memproses verifikasi ini.", ephemeral=True)
             return
@@ -2304,6 +2281,11 @@ class VerifyView(
                     "[VERIFY] Gagal mengupdate "
                     f"panel deny: {e}"
                 )
+        # Ticket ditutup setelah keputusan Deny dan panel diperbarui.
+        try:
+            await cleanup_verification_ticket(interaction.guild, app_row)
+        except Exception as exc:
+            print("[VERIFY][app={}] Gagal menghapus ticket setelah Deny: {}".format(app_row['id'], exc))
         # =================================================
         # RESPONSE
         # =================================================
@@ -2312,6 +2294,26 @@ class VerifyView(
             "Verifikasi berhasil dideny.",
             ephemeral=True,
         )
+# =========================================================
+# PUBLIC VERIFICATION ENTRY PANEL
+# =========================================================
+class VerificationPanelEntryView(discord.ui.View):
+    def __init__(self, bot):
+        super().__init__(timeout=None)
+        self.bot = bot
+
+    @discord.ui.button(
+        label="Mulai Verifikasi", emoji="📝",
+        style=discord.ButtonStyle.primary,
+        custom_id="nanz_public_verification_entry_v1",
+    )
+    async def start_verification(self, interaction: discord.Interaction, button: discord.ui.Button):
+        cog = self.bot.get_cog("VerifySystem")
+        if cog is None:
+            return await safe_response_send(interaction, "Panel verifikasi sedang tidak tersedia. Coba lagi nanti.", ephemeral=True)
+        await cog.show_verification_panel(interaction)
+
+
 # =========================================================
 # MAIN COG
 # =========================================================
@@ -2332,6 +2334,46 @@ class VerifySystem(
             raise
         if not self.reminder_worker.is_running():
             self.reminder_worker.start()
+        self.bot.add_view(VerificationPanelEntryView(self.bot))
+        self.bot.add_view(VerifyButton(self.bot))
+        self.bot.loop.create_task(self.ensure_public_verification_panel())
+    async def ensure_public_verification_panel(self):
+        await self.bot.wait_until_ready()
+        channel = self.bot.get_channel(VERIF_CHANNEL_ID)
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(VERIF_CHANNEL_ID)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException) as exc:
+                print("[VERIFY] Tidak dapat mengambil channel panel publik: {}".format(exc))
+                return
+        if not isinstance(channel, discord.TextChannel):
+            print("[VERIFY] Channel panel publik bukan text channel.")
+            return
+        marker = "nanZ Verification Entry Panel"
+        try:
+            async for message in channel.history(limit=40):
+                if message.author.id != self.bot.user.id:
+                    continue
+                if any(embed.footer and embed.footer.text == marker for embed in message.embeds):
+                    return
+        except (discord.Forbidden, discord.HTTPException) as exc:
+            print("[VERIFY] Tidak dapat memeriksa panel publik lama: {}".format(exc))
+        embed = discord.Embed(
+            title="Verifikasi Member nanZ",
+            description=(
+                "Verifikasi bersifat **opsional**. Kamu tetap bisa mulai beraktivitas dan mengenal nanZ Community.\n\n"
+                "Dengan menyelesaikan verifikasi, kamu bisa mendapatkan akses ke channel dan fitur khusus member resmi.\n\n"
+                "Tekan tombol di bawah untuk membaca panduan dan mengisi formulir."
+            ),
+            color=0x5865F2,
+        )
+        embed.set_footer(text=marker)
+        try:
+            await channel.send(embed=embed, view=VerificationPanelEntryView(self.bot))
+            print("[VERIFY] Panel publik berhasil dipastikan di channel {}.".format(VERIF_CHANNEL_ID))
+        except discord.HTTPException as exc:
+            print("[VERIFY] Gagal mengirim panel publik: {}".format(exc))
+
     async def cog_unload(self):
         self.reminder_worker.cancel()
     @tasks.loop(minutes=5)
@@ -2498,15 +2540,15 @@ class VerifySystem(
         embed = discord.Embed(
             title="Verifikasi Member",
             description=(
-                "**Verifikasi wajib untuk semua member baru nanZ.**\n\n"
+                "Verifikasi bersifat **opsional**. Kamu tetap bisa mulai mengenal nanZ Community tanpa mengisi formulir; beberapa channel dan fitur khusus hanya terbuka setelah verifikasi disetujui staff.\n\n"
                 "**LANGKAH 1 — Pilih data awal**\n"
                 "Pilih platform medsos yang kamu gunakan, rentang umur, dan gender melalui menu di bawah.\n\n"
                 "**LANGKAH 2 — Isi formulir**\n"
                 "Setelah ketiga pilihan lengkap, tekan **Lanjut Isi Data**. Isi nama, asal, dan username medsos "
                 "(boleh dengan atau tanpa `@`), lalu submit formulir. Pastikan username benar agar staff bisa mengeceknya.\n\n"
-                "**LANGKAH 3 — Konfirmasi lewat voice**\n"
-                "Setelah submit berhasil, tekan **Join Voice Verif**. Masuk atau tunggu di voice yang diarahkan, "
-                "lalu staff akan bergabung untuk mengonfirmasi data kamu.\n\n"
+                "**LANGKAH 3 — Ticket pribadi**\n"
+                "Setelah submit berhasil, bot otomatis membuat channel teks dan voice pribadi untuk kamu dan staff. "
+                "Masuk ke voice ticket untuk konfirmasi bersama staff.\n\n"
                 "**LANGKAH 4 — Tunggu keputusan staff**\n"
                 "Jangan mengirim formulir berulang kali. Jika staff belum datang atau belum memproses pengajuan, "
                 "bot akan mengirim pengingat lewat DM maksimal **1 kali sehari, selama 3 hari** (maksimal 3 pengingat total) selama pengajuan masih pending. Pengingat berhenti jika kamu sudah di-approve atau sudah mendapat role murid."
@@ -2520,7 +2562,7 @@ class VerifySystem(
                 "2. Tekan **Lanjut Isi Data**\n"
                 "3. Isi nama, asal, dan username medsos\n"
                 "4. Submit formulir\n"
-                "5. Join Voice Verif untuk konfirmasi bersama staff"
+                "5. Masuk ke voice ticket pribadi untuk konfirmasi bersama staff"
             ),
             inline=False,
         )

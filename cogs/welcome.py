@@ -1061,9 +1061,6 @@ class Welcome(commands.Cog):
     # ── auto welcome saat role member masuk ──
     @commands.Cog.listener()
     async def on_member_update(self, before: discord.Member, after: discord.Member):
-        if not self.config.get("welcome_channel"):
-            return
-
         before_roles = {r.id for r in before.roles}
         after_roles = {r.id for r in after.roles}
 
@@ -1077,10 +1074,8 @@ class Welcome(commands.Cog):
 
     # ── kirim welcome ──
     async def send_welcome(self, member: discord.Member):
-        channel_id = self.config.get("welcome_channel")
-        if not channel_id:
-            print("Config welcome_channel tidak ditemukan!")
-            return
+        # Gunakan channel chat/welcome nanZ yang sudah ditentukan.
+        channel_id = 1406557882811682891
 
         channel = self.bot.get_channel(channel_id)
         if not channel:
@@ -1100,8 +1095,8 @@ class Welcome(commands.Cog):
             print(f"[Welcome] gagal bikin kartu PNG: {e}")
 
         content = (
-            "<:done:1553690488257908837> **Verifikasi berhasil!**\n"
-            f"Selamat datang di **nanZ Server**, {member.mention}!\n"
+            "<:done:1553690488257908837> **Verifikasi berhasil diselesaikan!**\n"
+            f"{member.mention} sekarang resmi menjadi bagian dari **nanZ Community**. Selamat bergabung!\n"
             f"> `Baca rules:` [KLIK INI](https://discord.com/channels/1406557880475320340/1406557882811682888)\n"
             f"> `Pilih role:` [KLIK INI](https://discord.com/channels/1406557880475320340/1510477047724773509)"
         )

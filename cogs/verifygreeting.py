@@ -24,7 +24,9 @@ except ImportError:  # pragma: no cover
 # CONFIG
 # ============================================================
 
-VERIF_CHANNEL_ID = 1486913580161962054
+VERIF_CHANNEL_ID = 1406557882811682891
+VERIFICATION_PANEL_CHANNEL_ID = 1588813748754321408
+NONVERIF_ROLE_ID = 1504467138440597604
 MEMBER_ROLE_ID = 1453095603008442510
 MOD_DC_ROLE_ID = 1555556260269527151
 PEMBINA_OSIS_ROLE_ID = 1467360501745844446
@@ -1001,40 +1003,66 @@ class JoinVoiceVerifView(discord.ui.View):
 
 
 class WelcomeActionView(discord.ui.View):
+    """Persistent welcome controls: community wave + direct verification link."""
+    COOLDOWNS = {}
+    STICKERS = [
+        749054660769218631, 819128604311027752, 749044136589393960,
+        816086581509095424, 816087792291282944, 781291131828699156,
+        754108890559283200, 783787234091466793,
+    ]
+
     def __init__(self, bot: commands.Bot):
         super().__init__(timeout=None)
         self.bot = bot
+        self.cooldowns = WelcomeActionView.COOLDOWNS
+        self.add_item(discord.ui.Button(
+            label="Verifikasi", style=discord.ButtonStyle.link,
+            url=f"https://discord.com/channels/1406557880475320340/{VERIFICATION_PANEL_CHANNEL_ID}",
+            emoji="📝",
+        ))
 
     @discord.ui.button(
-        label="Data Verif", style=discord.ButtonStyle.primary,
-        custom_id=WELCOME_DATA_CUSTOM_ID,
+        label="Sapa", emoji="👋", style=discord.ButtonStyle.secondary,
+        custom_id="nanz_welcome_sapa_v2",
     )
-    async def data_verif(self, interaction: discord.Interaction, button: discord.ui.Button):
-        cog = self.bot.get_cog("VerifySystem")
-        if cog is None:
+    async def wave_button(self, interaction: discord.Interaction, button: discord.ui.Button):
+        now = asyncio.get_running_loop().time()
+        last = self.cooldowns.get(interaction.user.id, 0)
+        if now - last < 10:
+            remaining = max(1, int(10 - (now - last)))
             return await interaction.response.send_message(
-                "Panel verifikasi sedang tidak tersedia. Coba beberapa saat lagi atau hubungi staff.",
-                ephemeral=True,
+                f"⏳ Tunggu {remaining} detik sebelum menyapa lagi!", ephemeral=True
             )
+        match = re.search(r"<@!?(\d+)>", interaction.message.content or "")
+        if not match or interaction.guild is None:
+            return await interaction.response.send_message(
+                "Target sapaan tidak ditemukan pada pesan welcome ini.", ephemeral=True
+            )
+        target = interaction.guild.get_member(int(match.group(1)))
+        if target is None:
+            try:
+                target = await interaction.guild.fetch_member(int(match.group(1)))
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                target = None
+        if target is None:
+            return await interaction.response.send_message(
+                "Member yang ingin disapa sudah tidak ditemukan.", ephemeral=True
+            )
+        self.cooldowns[interaction.user.id] = now
+        messages = [
+            f"👋 Welcome {target.mention} dari {interaction.user.mention}!",
+            f"✨ Selamat datang {target.mention} di nanZ Server! Dari {interaction.user.mention}.",
+            f"🎉 Welcome aboard {target.mention}! Disapa oleh {interaction.user.mention}.",
+            f"🌸 Haii {target.mention}, semoga betah yaa! - {interaction.user.mention}",
+            f"🫶 {interaction.user.mention} mengucapkan welcome untuk {target.mention}!",
+            f"💫 Welcome to nanZ {target.mention}! Dari {interaction.user.mention}.",
+        ]
+        await interaction.response.defer()
         try:
-            await cog.show_verification_panel(interaction)
-        except Exception as exc:
-            print(f"[VerifyGreeting][user={interaction.user.id}] panel verifikasi gagal: {exc}")
-            if interaction.response.is_done():
-                await interaction.followup.send(
-                    "Panel verifikasi gagal dibuka. Silakan coba lagi.", ephemeral=True
-                )
-            else:
-                await interaction.response.send_message(
-                    "Panel verifikasi gagal dibuka. Silakan coba lagi.", ephemeral=True
-                )
-
-    @discord.ui.button(
-        label="Join Voice Verif", style=discord.ButtonStyle.secondary,
-        custom_id=WELCOME_VOICE_CUSTOM_ID,
-    )
-    async def voice_verif(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await handle_voice_verif_interaction(interaction)
+            sticker = discord.Object(id=random.choice(self.STICKERS))
+            await interaction.channel.send(content=random.choice(messages), stickers=[sticker])
+        except (discord.HTTPException, TypeError):
+            await interaction.channel.send(content=random.choice(messages))
 
 
 # ============================================================
@@ -1052,67 +1080,23 @@ class VerifyGreeting(commands.Cog):
 
     @commands.Cog.listener()
     async def on_message(self, message: discord.Message):
-        if message.author.bot or message.guild is None:
-            return
-        if message.channel.id != VERIF_CHANNEL_ID:
-            return
-        if not isinstance(message.author, discord.Member):
-            return
-
-        member = message.author
-        if any(role.id == MEMBER_ROLE_ID for role in member.roles):
-            return
-
-        key = (message.guild.id, member.id)
-        lock = self._greeting_locks.setdefault(key, asyncio.Lock())
-        async with lock:
-            if key in self._greeted_this_session:
-                return
-            self._greeted_this_session.add(key)
-
-            try:
-                async with self._render_semaphore:
-                    avatar_bytes = await member.display_avatar.replace(size=256, format="png").read()
-                    loop = asyncio.get_running_loop()
-                    png_bytes = await loop.run_in_executor(
-                        None, generate_verify_card, avatar_bytes, member.display_name
-                    )
-            except Exception as exc:
-                print(f"[VerifyGreeting][user={member.id}] gagal membuat kartu PNG: {exc}")
-                # Kartu adalah fitur tambahan; kegagalan CDN/Pillow/numpy tidak
-                # boleh menghentikan pesan arahan verifikasi.
-                png_bytes = None
-
-            # Keep the small delay from the original welcome behavior.
-            await asyncio.sleep(2)
-            content = (
-                "<a:welcome:1553703629880299610> **Selamat datang di nanZ Server!**\n"
-                f"Hi {member.mention}, sebelum mulai beraktivitas, kamu wajib menyelesaikan verifikasi "
-                "agar bisa menjadi Murid nanZ.\n\n"
-                "```Langkah pertama bisa dimulai dari klik button Data Verif dibawah.```\n"
-                f"|| <@&{MOD_DC_ROLE_ID}> <@&{PEMBINA_OSIS_ROLE_ID}> <@&{OSIS_ROLE_ID}> ||"
-            )
-            try:
-                kwargs = {
-                    "content": content,
-                    "view": WelcomeActionView(self.bot),
-                    # Role mention sengaja tidak diping massal pada setiap pesan.
-                    "allowed_mentions": discord.AllowedMentions(users=True, roles=False),
-                }
-                if png_bytes:
-                    kwargs["file"] = discord.File(
-                        io.BytesIO(png_bytes), filename="verify_welcome.png"
-                    )
-                await message.channel.send(**kwargs)
-            except discord.HTTPException as exc:
-                print(f"[VerifyGreeting][user={member.id}] gagal mengirim welcome: {exc}")
-                self._greeted_this_session.discard(key)
+        # Welcome dikirim sekali saat member join; jangan membuat pesan duplikat
+        # ketika member baru mulai mengetik di channel chat.
+        return
 
     @commands.Cog.listener()
     async def on_member_join(self, member: discord.Member):
         """Sambut member segera setelah join, tanpa menunggu mereka mengirim pesan."""
         if member.bot:
             return
+
+        # Role ini memberi akses awal terbatas tanpa mewajibkan verifikasi.
+        nonverif_role = member.guild.get_role(NONVERIF_ROLE_ID)
+        if nonverif_role and nonverif_role not in member.roles:
+            try:
+                await member.add_roles(nonverif_role, reason="nanZ optional verification onboarding")
+            except (discord.Forbidden, discord.HTTPException) as exc:
+                print(f"[VerifyGreeting][user={member.id}] gagal memberi role NonVerif: {exc}")
 
         channel = member.guild.get_channel(VERIF_CHANNEL_ID)
         if channel is None:
@@ -1150,9 +1134,9 @@ class VerifyGreeting(commands.Cog):
 
             content = (
                 "<a:welcome:1553703629880299610> **Selamat datang di nanZ Server!**\n"
-                f"Hi {member.mention}, sebelum mulai beraktivitas, kamu wajib menyelesaikan verifikasi "
-                "agar bisa menjadi Murid nanZ.\n\n"
-                "```Langkah pertama bisa dimulai dari klik button Data Verif dibawah.```\n"
+                f"Hi {member.mention}, selamat datang di nanZ Community! Kamu bisa langsung mulai mengenal komunitas ini.\n"
+                "Verifikasi bersifat opsional, tetapi beberapa channel dan fitur khusus hanya terbuka setelah verifikasi disetujui staff.\n\n"
+                "```Klik Sapa untuk menyambut member baru, atau Verifikasi jika ingin membuka akses lengkap nanZ.```\n"
                 f"|| <@&{MOD_DC_ROLE_ID}> <@&{PEMBINA_OSIS_ROLE_ID}> <@&{OSIS_ROLE_ID}> ||"
             )
 
