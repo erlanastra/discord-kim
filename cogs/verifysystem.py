@@ -18,8 +18,11 @@ PEMBINA_OSIS_ROLE_ID = 1467360501745844446
 DATA_VERIF_CHANNEL_ID = 1508683781698224241
 # Channel engagement / divisi yang menangani verifikasi
 ENGAGEMENT_CHANNEL_ID = 1555582479321272402
-# Role engagement yang ditag pada setiap notif verifikasi
-ENGAGEMENT_ROLE_ID = 1518252236134809681
+VERIFY_STAFF_ROLE_IDS = {
+    1564537724759973998,  # Helper Crew
+    1467360501745844446,  # Pembina OSIS
+    1555556260269527151,  # Mod DC
+}
 # Channel penyimpanan data member setelah APPROVE
 DATA_MEMBER_CHANNEL_ID = 1486981828798709930
 # ROLE MEMBER
@@ -367,7 +370,12 @@ async def mark_voice_arrival(bot, member, target):
     embed.set_thumbnail(url=member.display_avatar.url)
     try:
         await channel.send(
-            content=f'<@&{ENGAGEMENT_ROLE_ID}>', embed=embed,
+            content=(
+                f"<@&{HELPER_CREW_ROLE_ID}> "
+                f"<@&{PEMBINA_OSIS_ROLE_ID}> "
+                f"<@&{MOD_DC_ROLE_ID}>"
+            ),
+            embed=embed,
             view=StaffVoiceNoticeView(member.guild.id, target.id),
             allowed_mentions=discord.AllowedMentions(users=True, roles=True),
         )
@@ -746,7 +754,9 @@ async def send_voice_notice(
     try:
         await engagement.send(
             content=(
-                f"<@&{ENGAGEMENT_ROLE_ID}>"
+                f"<@&{HELPER_CREW_ROLE_ID}> "
+                f"<@&{PEMBINA_OSIS_ROLE_ID}> "
+                f"<@&{MOD_DC_ROLE_ID}>"
             ),
             embed=embed,
             view=StaffVoiceNoticeView(
@@ -1644,12 +1654,19 @@ class VerifyView(
                 ephemeral=True,
             )
             return
-        # Validasi staff: role engagement atau izin moderasi/admin.
+        # Validasi staff menggunakan daftar role resmi verifikasi nanZ.
         staff_member = interaction.user
         staff_roles = getattr(staff_member, "roles", [])
-        is_staff = any(role.id in (PEMBINA_OSIS_ROLE_ID, MOD_DC_ROLE_ID) for role in staff_roles)
+        is_staff = any(
+            role.id in VERIFY_STAFF_ROLE_IDS
+            for role in staff_roles
+        )
         if not is_staff:
-            await safe_followup(interaction, "Kamu tidak memiliki izin untuk memproses verifikasi ini.", ephemeral=True)
+            await safe_followup(
+                interaction,
+                "Kamu tidak memiliki izin untuk memproses verifikasi ini.",
+                ephemeral=True,
+            )
             return
         try:
             app_row = await resolve_application(interaction, self.application_id, target_user_id)
@@ -2220,11 +2237,19 @@ class VerifyView(
                 discord.HTTPException
             ):
                 member = None
+        # Ketiga role staff yang sama dapat melakukan Approve maupun Deny.
         staff_member = interaction.user
         staff_roles = getattr(staff_member, "roles", [])
-        is_staff = any(role.id in (PEMBINA_OSIS_ROLE_ID, MOD_DC_ROLE_ID) for role in staff_roles)
+        is_staff = any(
+            role.id in VERIFY_STAFF_ROLE_IDS
+            for role in staff_roles
+        )
         if not is_staff:
-            await safe_followup(interaction, "Kamu tidak memiliki izin untuk memproses verifikasi ini.", ephemeral=True)
+            await safe_followup(
+                interaction,
+                "Kamu tidak memiliki izin untuk memproses verifikasi ini.",
+                ephemeral=True,
+            )
             return
         try:
             app_row = await resolve_application(interaction, self.application_id, target_user_id)
