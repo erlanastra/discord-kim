@@ -1134,10 +1134,7 @@ class VerifyGreeting(commands.Cog):
 
             content = (
                 "<a:welcome:1553703629880299610> **Selamat datang di nanZ Server!**\n"
-                f"Hi {member.mention}, selamat datang di nanZ Community! Kamu bisa langsung mulai mengenal komunitas ini.\n"
-                "Verifikasi bersifat opsional, tetapi beberapa channel dan fitur khusus hanya terbuka setelah verifikasi disetujui staff.\n\n"
-                "```Klik Sapa untuk menyambut member baru, atau Verifikasi jika ingin membuka akses lengkap nanZ.```\n"
-                f"|| <@&{MOD_DC_ROLE_ID}> <@&{PEMBINA_OSIS_ROLE_ID}> <@&{OSIS_ROLE_ID}> ||"
+                f"Hi {member.mention}, selamat datang di nanZ!
             )
 
             try:
