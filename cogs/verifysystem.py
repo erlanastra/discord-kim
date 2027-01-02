@@ -14,6 +14,7 @@ TICKET_CATEGORY_ID = 1486913064564555786
 HELPER_CREW_ROLE_ID = 1564537724759973998
 MOD_DC_ROLE_ID = 1555556260269527151
 PEMBINA_OSIS_ROLE_ID = 1467360501745844446
+OSIS_ROLE_ID = 1427276194876751902
 # Channel khusus data verifikasi untuk Approve / Deny
 DATA_VERIF_CHANNEL_ID = 1508683781698224241
 # Channel engagement / divisi yang menangani verifikasi
@@ -370,12 +371,7 @@ async def mark_voice_arrival(bot, member, target):
     embed.set_thumbnail(url=member.display_avatar.url)
     try:
         await channel.send(
-            content=(
-                f"<@&{HELPER_CREW_ROLE_ID}> "
-                f"<@&{PEMBINA_OSIS_ROLE_ID}> "
-                f"<@&{MOD_DC_ROLE_ID}>"
-            ),
-            embed=embed,
+            content=f'<@&{HELPER_CREW_ROLE_ID}>', embed=embed,
             view=StaffVoiceNoticeView(member.guild.id, target.id),
             allowed_mentions=discord.AllowedMentions(users=True, roles=True),
         )
@@ -754,9 +750,7 @@ async def send_voice_notice(
     try:
         await engagement.send(
             content=(
-                f"<@&{HELPER_CREW_ROLE_ID}> "
-                f"<@&{PEMBINA_OSIS_ROLE_ID}> "
-                f"<@&{MOD_DC_ROLE_ID}>"
+                f"<@&{HELPER_CREW_ROLE_ID}>"
             ),
             embed=embed,
             view=StaffVoiceNoticeView(
@@ -942,6 +936,15 @@ async def create_verification_ticket(guild, member, app_id):
                 send_messages=True, manage_messages=True,
                 connect=True, speak=True, move_members=True,
             )
+    # OSIS dapat memantau dan membantu member di ticket, tetapi tidak
+    # diberi hak moderasi channel maupun hak approve/deny verifikasi.
+    osis_role = guild.get_role(OSIS_ROLE_ID)
+    if osis_role:
+        overwrites[osis_role] = discord.PermissionOverwrite(
+            view_channel=True, read_message_history=True,
+            send_messages=True, attach_files=True, embed_links=True,
+            connect=True, speak=True,
+        )
     safe_name = re.sub(r"[^a-z0-9-]", "-", member.display_name.lower())
     safe_name = re.sub(r"-+", "-", safe_name).strip("-")[:24] or str(member.id)[-6:]
     topic = "nanZ_VERIFY_APP:{} USER:{}".format(app_id, member.id)
@@ -1654,19 +1657,12 @@ class VerifyView(
                 ephemeral=True,
             )
             return
-        # Validasi staff menggunakan daftar role resmi verifikasi nanZ.
+        # Validasi staff: role engagement atau izin moderasi/admin.
         staff_member = interaction.user
         staff_roles = getattr(staff_member, "roles", [])
-        is_staff = any(
-            role.id in VERIFY_STAFF_ROLE_IDS
-            for role in staff_roles
-        )
+        is_staff = any(role.id in VERIFY_STAFF_ROLE_IDS for role in staff_roles)
         if not is_staff:
-            await safe_followup(
-                interaction,
-                "Kamu tidak memiliki izin untuk memproses verifikasi ini.",
-                ephemeral=True,
-            )
+            await safe_followup(interaction, "Kamu tidak memiliki izin untuk memproses verifikasi ini.", ephemeral=True)
             return
         try:
             app_row = await resolve_application(interaction, self.application_id, target_user_id)
@@ -2237,19 +2233,11 @@ class VerifyView(
                 discord.HTTPException
             ):
                 member = None
-        # Ketiga role staff yang sama dapat melakukan Approve maupun Deny.
         staff_member = interaction.user
         staff_roles = getattr(staff_member, "roles", [])
-        is_staff = any(
-            role.id in VERIFY_STAFF_ROLE_IDS
-            for role in staff_roles
-        )
+        is_staff = any(role.id in VERIFY_STAFF_ROLE_IDS for role in staff_roles)
         if not is_staff:
-            await safe_followup(
-                interaction,
-                "Kamu tidak memiliki izin untuk memproses verifikasi ini.",
-                ephemeral=True,
-            )
+            await safe_followup(interaction, "Kamu tidak memiliki izin untuk memproses verifikasi ini.", ephemeral=True)
             return
         try:
             app_row = await resolve_application(interaction, self.application_id, target_user_id)
