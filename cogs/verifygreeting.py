@@ -1018,10 +1018,11 @@ class WelcomeActionView(discord.ui.View):
         self.add_item(discord.ui.Button(
             label="Verifikasi", style=discord.ButtonStyle.link,
             url=f"https://discord.com/channels/1406557880475320340/{VERIFICATION_PANEL_CHANNEL_ID}",
+            
         ))
 
     @discord.ui.button(
-        label="Sapa", style=discord.ButtonStyle.secondary,
+        label="Sapa",  style=discord.ButtonStyle.secondary,
         custom_id="nanz_welcome_sapa_v2",
     )
     async def wave_button(self, interaction: discord.Interaction, button: discord.ui.Button):
@@ -1133,7 +1134,7 @@ class VerifyGreeting(commands.Cog):
 
             content = (
                 "<a:welcome:1553703629880299610> **Selamat datang di nanZ Server!**\n"
-                f"Hi {member.mention}, selamat datang di nanZ!
+                f"Hi {member.mention}, selamat datang di nanZ!"
             )
 
             try:
