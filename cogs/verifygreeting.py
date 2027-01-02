@@ -1133,8 +1133,7 @@ class VerifyGreeting(commands.Cog):
                 png_bytes = None
 
             content = (
-                "<a:welcome:1553703629880299610> **Selamat datang di nanZ Server!**\n"
-                f"Hi {member.mention}, selamat datang di nanZ!"
+                f"<a:welcome:1553703629880299610> Hi {member.mention}, selamat datang di nanZ!"
             )
 
             try:
